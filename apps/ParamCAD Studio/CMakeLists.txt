@@ -262,6 +262,15 @@ qt_add_executable(CadPointCloudClient WIN32
     src/app/ParametricModelingTab.cpp
     src/app/PlanarJunctionPanel.h
     src/app/PlanarJunctionPanel.cpp
+    src/app/FacePhotoDialog.h
+    src/app/FacePhotoDialog.cpp
+    src/app/FacePhotoVisibility.h
+    src/app/FacePhotoVisibility.cpp
+    src/app/ImageEvidenceDetector.h
+    src/io/CalibratedPhotoSet.h
+    src/io/CalibratedPhotoSet.cpp
+    src/io/PreparedPhotoEdges.h
+    src/io/PreparedPhotoEdges.cpp
     src/app/PointCloudWorkspaceCommands.cpp
     src/cli/CommandProtocol.cpp src/cli/CommandProtocol.h
     src/cli/StudioCommandServer.cpp src/cli/StudioCommandServer.h
@@ -849,6 +858,18 @@ if(CAD_CLIENT_BUILD_TESTS)
         target_compile_options(camera_info_builder_test PRIVATE /W4 /permissive- /utf-8)
     endif()
     add_test(NAME camera_info_builder_test COMMAND camera_info_builder_test)
+
+    add_executable(face_photo_visibility_test tests/face_photo_visibility_test.cpp
+        src/app/FacePhotoVisibility.cpp src/io/CalibratedPhotoSet.cpp src/io/CameraInfoBuilder.cpp)
+    target_include_directories(face_photo_visibility_test PRIVATE src ../../core/parametric_modeling/include)
+    target_link_libraries(face_photo_visibility_test PRIVATE
+        Qt6::Core Qt6::Gui VTK::CommonCore VTK::CommonDataModel)
+    if(MSVC)
+        target_compile_options(face_photo_visibility_test PRIVATE /W4 /permissive- /utf-8)
+    endif()
+    add_test(NAME face_photo_visibility_test COMMAND face_photo_visibility_test)
+    set_tests_properties(face_photo_visibility_test PROPERTIES ENVIRONMENT_MODIFICATION
+        "PATH=path_list_prepend:$<TARGET_FILE_DIR:CadPointCloudClient>")
 
     add_executable(point_cloud_io_test
         tests/point_cloud_io_test.cpp

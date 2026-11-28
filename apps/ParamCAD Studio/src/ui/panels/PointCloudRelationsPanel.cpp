@@ -106,6 +106,9 @@ PointCloudRelationsPanel::PointCloudRelationsPanel(QWidget* parent) : QWidget(pa
     m_inspectBoundary = makeAction(tr("查看平面边界"), "inspectCloudRegionBoundaryAction");
     connect(m_inspectBoundary, &QAction::triggered, this,
         [this] { emit boundaryInspectionRequested(selectedRegion()); });
+    m_inspectPhotos = makeAction(tr("在照片中查看轮廓"), "inspectCloudRegionPhotosAction");
+    connect(m_inspectPhotos, &QAction::triggered, this,
+        [this] { emit facePhotoInspectionRequested(selectedRegion()); });
     auto* displayMode = new QActionGroup(this);
     for (auto* action : {m_showSurface, m_showPoints}) { action->setCheckable(true); displayMode->addAction(action); }
     m_showSurface->setToolTip(tr("按集合的拟合曲面显示，隐藏被表面覆盖的点；其余点保留为点云，无需闭合实体。"));
@@ -213,6 +216,24 @@ PointCloudRelationsPanel::PointCloudRelationsPanel(QWidget* parent) : QWidget(pa
     auto* note = new QLabel(tr("平行集合按方向归组，垂直关系按两个方向汇总。展开可编辑或删除单条记录。"), relations);
     note->setWordWrap(true); relationLayout->addWidget(note);
     m_pages->addTab(relations, tr("关系"));
+
+    auto* photos = new QWidget(m_pages);
+    photos->setObjectName("cloudPhotosPage");
+    auto* photoLayout = new QVBoxLayout(photos);
+    photoLayout->setContentsMargins(4, 6, 4, 4);
+    m_detectPhotoEdges = new QPushButton(tr("检测照片轮廓…"), photos);
+    m_detectPhotoEdges->setObjectName("detectCloudPhotoEdgesButton");
+    m_detectPhotoEdges->setEnabled(false);
+    connect(m_detectPhotoEdges, &QPushButton::clicked, this, &PointCloudRelationsPanel::photoDetectionRequested);
+    photoLayout->addWidget(m_detectPhotoEdges);
+    m_photoStatus = new QLabel(photos);
+    m_photoStatus->setObjectName("cloudPhotoEvidenceStatus");
+    m_photoStatus->setTextFormat(Qt::PlainText);
+    m_photoStatus->setWordWrap(true);
+    m_photoStatus->hide();
+    photoLayout->addWidget(m_photoStatus);
+    photoLayout->addStretch();
+    m_pages->addTab(photos, tr("照片"));
 
     auto* settings = new QWidget;
     auto* form = new QFormLayout(settings);
@@ -555,6 +576,7 @@ void PointCloudRelationsPanel::showContextMenu(QTreeWidget* tree, const QPoint& 
         if (selectedRegion() > 0) {
             menu.addAction(m_showSurface); menu.addAction(m_showPoints);
             if (m_inspectBoundary->isEnabled()) menu.addAction(m_inspectBoundary);
+            if (m_inspectPhotos->isEnabled()) menu.addAction(m_inspectPhotos);
             menu.addSeparator();
             menu.addAction(m_editRegion); menu.addAction(m_refit);
             menu.addSeparator(); menu.addAction(m_append); menu.addAction(m_replace);
@@ -819,6 +841,12 @@ void PointCloudRelationsPanel::updateActions()
     m_showPoints->setEnabled(region);
     m_inspectBoundary->setEnabled(region && region->geometry == "plane" && !region->fitStale &&
                                   m_availableSurfaces.count(id));
+    m_inspectPhotos->setEnabled(m_photosReady && region && !region->fitStale && !region->parameters.isEmpty() &&
+                                 (m_availableSurfaces.count(id) || region->geometry == "plane"));
+    m_detectPhotoEdges->setEnabled(!m_busy && !m_photoBusy &&
+        std::any_of(m_document->regions().begin(), m_document->regions().end(), [](const auto& candidate) {
+            return !candidate.fitStale && !candidate.parameters.isEmpty();
+        }));
     m_showSurface->setChecked(region && m_displayedSurfaces.count(id));
     m_showPoints->setChecked(region && !m_displayedSurfaces.count(id));
     m_refit->setEnabled(region && !m_busy && m_document->regionPointCount(id) >= 20);
@@ -939,6 +967,15 @@ void PointCloudRelationsPanel::editRelation(bool create)
         emit setRelationRequested(id, first->currentData().toInt(), second->currentData().toInt(), type->currentData().toString());
 }
 void PointCloudRelationsPanel::setBusy(bool busy) { m_busy = busy; updateActions(); }
+void PointCloudRelationsPanel::setPhotoEvidenceState(bool busy, bool ready, const QString& status)
+{
+    m_photoBusy = busy;
+    m_photosReady = ready;
+    m_photoStatus->setText(status.left(360));
+    m_photoStatus->setToolTip(status.toHtmlEscaped());
+    m_photoStatus->setVisible(!status.isEmpty());
+    updateActions();
+}
 void PointCloudRelationsPanel::setAnalysisExportBusy(bool busy) { m_analysisExportBusy = busy; updateActions(); }
 void PointCloudRelationsPanel::setCadReconstructionBusy(bool busy, bool cancellable)
 {

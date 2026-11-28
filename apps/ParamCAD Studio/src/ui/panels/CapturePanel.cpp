@@ -8,6 +8,7 @@
 #include <QCheckBox>
 #include <QScrollArea>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -15,6 +16,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
@@ -38,6 +40,36 @@ CapturePanel::CapturePanel(QWidget* parent)
     auto* outputGroup = new QGroupBox(tr("输出"), this);
     auto* outputForm = new QFormLayout(outputGroup);
     outputForm->addRow(tr("基础目录"), directoryRow);
+    const QStringList dimensions{tr("输出宽度"), tr("输出高度")};
+    for (int i = 0; i < 2; ++i) {
+        auto* spin = new QSpinBox(outputGroup);
+        m_photoSize[i] = spin;
+        spin->setObjectName(i == 0 ? "capturePhotoWidth" : "capturePhotoHeight");
+        spin->setRange(64, 16384);
+        spin->setSingleStep(64);
+        outputForm->addRow(dimensions[i], spin);
+        connect(spin, &QSpinBox::valueChanged, this, [this] {
+            emit outputSizeChanged({m_photoSize[0]->value(), m_photoSize[1]->value()});
+        });
+    }
+
+    auto* sourceGroup = new QGroupBox(tr("拍摄对象"), this);
+    auto* sourceLayout = new QVBoxLayout(sourceGroup);
+    m_stepSource = new QLineEdit(sourceGroup);
+    m_stepSource->setObjectName("captureStepSource");
+    m_stepSource->setReadOnly(true);
+    sourceLayout->addWidget(m_stepSource);
+    auto* sourceButtons = new QHBoxLayout;
+    m_stepBrowse = new QPushButton(tr("选择 STEP…"), sourceGroup);
+    m_stepBrowse->setObjectName("captureStepBrowseButton");
+    m_useMain = new QPushButton(tr("使用主视图"), sourceGroup);
+    m_useMain->setObjectName("captureMainSourceButton");
+    sourceButtons->addWidget(m_stepBrowse);
+    sourceButtons->addWidget(m_useMain);
+    sourceLayout->addLayout(sourceButtons);
+    setCaptureSource({});
+    connect(m_stepBrowse, &QPushButton::clicked, this, &CapturePanel::stepSourceRequested);
+    connect(m_useMain, &QPushButton::clicked, this, &CapturePanel::mainSourceRequested);
 
     m_distance = new QDoubleSpinBox(this);
     m_distance->setObjectName(QStringLiteral("captureDistance"));
@@ -50,7 +82,7 @@ CapturePanel::CapturePanel(QWidget* parent)
     auto* orbitForm = new QFormLayout(orbitGroup);
     orbitForm->addRow(tr("距离"), m_distance);
     auto* gridSummary = new QLabel(
-        tr("共 62 个视角：经度每 30°，纬度取 -60°、-30°、0°、+30°、+60°，另加一个顶视图和一个底视图；所有相机均朝向模型质心。"),
+        tr("共 62 个视角：经度每 30°，纬度取 -60°、-30°、0°、+30°、+60°，另加一个顶视图和一个底视图。"),
         this);
     gridSummary->setWordWrap(true);
     orbitForm->addRow(gridSummary);
@@ -65,7 +97,7 @@ CapturePanel::CapturePanel(QWidget* parent)
     // The render panel resizes the viewport image to the configured output size
     // without preserving the window's aspect ratio, so keep the user informed.
     m_aspectHint = new QLabel(
-        tr("图像会缩放到「渲染」页的输出尺寸。"), this);
+        tr("普通照片的输出尺寸与「渲染」页同步。"), this);
     m_aspectHint->setWordWrap(true);
     m_aspectHint->setEnabled(false);
 
@@ -98,7 +130,40 @@ CapturePanel::CapturePanel(QWidget* parent)
     auto* layout = new QVBoxLayout(contents);
     layout->setContentsMargins(8, 8, 8, 8);
     layout->setSpacing(8);
+    layout->addWidget(sourceGroup);
     layout->addWidget(outputGroup);
+
+    m_renderGroup = new QGroupBox(tr("渲染方式"), this);
+    auto* renderForm = new QFormLayout(m_renderGroup);
+    m_renderer = new QComboBox(m_renderGroup);
+    m_renderer->setObjectName("scanRenderer");
+    m_renderer->addItem(tr("VTK · 客户端预览"), "vtk");
+    m_renderer->addItem(tr("Mitsuba · 路径追踪"), "mitsuba");
+    renderForm->addRow(tr("采集渲染器"), m_renderer);
+    m_samples = new QSpinBox(m_renderGroup);
+    m_samples->setObjectName("scanSamples");
+    m_samples->setRange(1, 4096);
+    m_samples->setValue(32);
+    m_depth = new QSpinBox(m_renderGroup);
+    m_depth->setObjectName("scanPathDepth");
+    m_depth->setRange(2, 16);
+    m_depth->setValue(4);
+    m_ambient = new QDoubleSpinBox(m_renderGroup);
+    m_ambient->setObjectName("capturePhotoAmbient");
+    m_ambient->setRange(.05, 3.);
+    m_ambient->setValue(.45);
+    m_ambient->setSingleStep(.1);
+    renderForm->addRow(tr("路径追踪采样数"), m_samples);
+    renderForm->addRow(tr("最大光路深度"), m_depth);
+    renderForm->addRow(tr("普通照片环境光"), m_ambient);
+    const auto updateRenderOptions = [this] {
+        const bool tracing = m_renderer->currentData().toString() == "mitsuba";
+        const std::array<QWidget*, 3> fields{m_samples, m_depth, m_ambient};
+        for (auto* field : fields) field->setEnabled(tracing);
+    };
+    connect(m_renderer, &QComboBox::currentIndexChanged, this, updateRenderOptions);
+    updateRenderOptions();
+    layout->addWidget(m_renderGroup);
     layout->addWidget(orbitGroup);
     layout->addLayout(buttonRow);
     layout->addWidget(m_aspectHint);
@@ -106,18 +171,6 @@ CapturePanel::CapturePanel(QWidget* parent)
     m_structuredGroup=new QGroupBox(tr("结构光扫描"),this);
     m_structuredGroup->setObjectName("structuredLightGroup");
     auto* scanForm=new QFormLayout(m_structuredGroup);
-    m_renderer=new QComboBox(m_structuredGroup);m_renderer->setObjectName("scanRenderer");
-    m_renderer->addItem(tr("VTK · 直接光照"),"vtk");m_renderer->addItem(tr("Mitsuba · 路径追踪"),"mitsuba");
-    scanForm->addRow(tr("采集渲染器"),m_renderer);
-    m_samples=new QSpinBox(m_structuredGroup);m_samples->setObjectName("scanSamples");
-    m_samples->setRange(1,4096);m_samples->setValue(32);m_samples->setEnabled(false);
-    m_depth=new QSpinBox(m_structuredGroup);m_depth->setObjectName("scanPathDepth");
-    m_depth->setRange(2,16);m_depth->setValue(4);m_depth->setEnabled(false);
-    scanForm->addRow(tr("路径追踪采样数"),m_samples);scanForm->addRow(tr("最大光路深度"),m_depth);
-    connect(m_renderer,&QComboBox::currentIndexChanged,this,[this] {
-        const bool tracing=m_renderer->currentData().toString()=="mitsuba";
-        m_samples->setEnabled(tracing);m_depth->setEnabled(tracing);
-    });
     const QStringList labels{tr("相机宽度"),tr("相机高度"),tr("投影宽度"),tr("投影高度"),tr("扫描站数")};
     const QStringList names{"scanCameraWidth","scanCameraHeight","scanProjectorWidth","scanProjectorHeight","scanStationCount"};
     const int defaults[]{1280,960,512,512,16};
@@ -157,7 +210,7 @@ CapturePanel::CapturePanel(QWidget* parent)
     auto* scanHint=new QLabel(tr("金属度与粗糙度在模型属性页设置，视口预览与拍摄共用。材质贴图保持固定，编码由投影光产生。VTK 只计算直接光；Mitsuba 需完整离线运行库，最大光路深度为 2 时只含直接光照。"),m_structuredGroup);
     scanHint->setWordWrap(true);scanForm->addRow(scanHint);
     layout->addWidget(m_structuredGroup);
-    m_scanCancel=new QPushButton(tr("取消结构光拍摄"),this);m_scanCancel->setObjectName("scanCancelButton");m_scanCancel->setEnabled(false);
+    m_scanCancel=new QPushButton(tr("取消拍摄"),this);m_scanCancel->setObjectName("scanCancelButton");m_scanCancel->setEnabled(false);
     layout->addWidget(m_scanCancel);
     layout->addWidget(shotsGroup, 1);
     connect(scanSingle,&QPushButton::clicked,this,[this]{emit structuredScanRequested(false);});
@@ -222,9 +275,29 @@ void CapturePanel::setBusy(bool busy)
     m_browseButton->setEnabled(!busy);
     m_distance->setEnabled(!busy);
     m_structuredGroup->setEnabled(!busy);
+    m_renderGroup->setEnabled(!busy);
+    m_stepBrowse->setEnabled(!busy);
+    m_useMain->setEnabled(!busy && !m_stepSource->toolTip().isEmpty());
+    for (auto* spin : m_photoSize) spin->setEnabled(!busy);
 }
 
 void CapturePanel::setStructuredBusy(bool busy) {setBusy(busy);m_scanCancel->setEnabled(busy);}
+
+void CapturePanel::setCaptureSource(const QString& path)
+{
+    m_stepSource->setText(path.isEmpty() ? tr("主视图") : QFileInfo(path).fileName());
+    m_stepSource->setToolTip(path);
+    m_useMain->setEnabled(!path.isEmpty() && m_stepBrowse->isEnabled());
+}
+
+void CapturePanel::setOutputSize(QSize size)
+{
+    const QSignalBlocker width(m_photoSize[0]), height(m_photoSize[1]);
+    m_photoSize[0]->setValue(size.width());
+    m_photoSize[1]->setValue(size.height());
+}
+
+double CapturePanel::photoAmbient() const { return m_ambient->value(); }
 
 capture::ScanOptions CapturePanel::structuredOptions() const {
     capture::ScanOptions result;

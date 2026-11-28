@@ -11,6 +11,7 @@
 #include "capture/VtkProjectionBackend.h"
 #include "capture/MitsubaBackend.h"
 #include "capture/ScanPlanner.h"
+#include "io/StepModelLoader.h"
 #include "ui/viewport/VTKViewer.h"
 
 #include <QAction>
@@ -22,6 +23,19 @@
 #include <exception>
 #include <cmath>
 
+namespace {
+
+capture::MitsubaBackend* mitsubaBackend(const capture::ScanOptions& options)
+{
+    QStringList prefix;
+    const auto python = ProjectPaths::pythonInterpreter(prefix);
+    const auto worker = QDir(ProjectPaths::projectRoot()).filePath("core/reconstruction/render_structured_light.py");
+    return new capture::MitsubaBackend(python, prefix, worker,
+        options.samplesPerPixel, options.maxPathDepth, options.randomSeed);
+}
+
+}
+
 CaptureWorkspaceController::CaptureWorkspaceController(
     CaptureController* captureController, const CaptureWorkspaceUi& ui,
     QWidget* dialogParent, QObject* parent)
@@ -31,34 +45,68 @@ CaptureWorkspaceController::CaptureWorkspaceController(
     panel->setBaseDirectory(m_captureController->baseDirectory());
     panel->setDefaultDistance(m_captureController->currentDistance());
     m_structured=new capture::CaptureSessionController(new capture::VtkProjectionBackend,this);
-    connect(m_structured,&capture::CaptureSessionController::completed,this,&CaptureWorkspaceController::structuredCaptureCompleted);
-    connect(m_structured,&capture::CaptureSessionController::failed,this,&CaptureWorkspaceController::structuredCaptureFailed);
-    connect(m_structured,&capture::CaptureSessionController::cancelled,this,&CaptureWorkspaceController::structuredCaptureCancelled);
+    connect(m_structured, &capture::CaptureSessionController::completed, this, [this](const QString& directory) {
+        if (!m_renderedPhotos) emit structuredCaptureCompleted(directory);
+    });
+    connect(m_structured, &capture::CaptureSessionController::failed, this, [this](const QString& error) {
+        if (!m_renderedPhotos) emit structuredCaptureFailed(error);
+    });
+    connect(m_structured, &capture::CaptureSessionController::cancelled, this, [this](const QString& directory) {
+        if (!m_renderedPhotos) emit structuredCaptureCancelled(directory);
+    });
 }
 
 void CaptureWorkspaceController::connectUi()
 {
     CapturePanel* capturePanel = m_ui.propertyPanel->capturePanel();
+    auto* renderPanel = m_ui.propertyPanel->renderPanel();
+    capturePanel->setOutputSize({renderPanel->outputWidth(), renderPanel->outputHeight()});
+    connect(renderPanel, &RenderPanel::outputSizeChanged, capturePanel, &CapturePanel::setOutputSize);
+    connect(capturePanel, &CapturePanel::outputSizeChanged, renderPanel, &RenderPanel::setOutputSize);
+    connect(capturePanel, &CapturePanel::stepSourceRequested, this, &CaptureWorkspaceController::chooseStepSource);
+    connect(capturePanel, &CapturePanel::mainSourceRequested, this, &CaptureWorkspaceController::useMainSource);
     connect(capturePanel,&CapturePanel::structuredScanRequested,this,[this](bool multiple){startStructuredScan(multiple);});
     connect(capturePanel,&CapturePanel::structuredCancelRequested,m_structured,&capture::CaptureSessionController::cancel);
     connect(m_structured,&capture::CaptureSessionController::progress,this,[this,capturePanel](int done,int total) {
-        capturePanel->setStatusText(workspaceTr("结构光拍摄：%1/%2 帧").arg(done).arg(total));
+        capturePanel->setStatusText((m_renderedPhotos ? workspaceTr("真实渲染拍摄：%1/%2 张")
+            : workspaceTr("结构光拍摄：%1/%2 帧")).arg(done).arg(total));
     });
     const auto release=[this,capturePanel] {capturePanel->setStructuredBusy(false);emit captureBusyChanged(false);};
     connect(m_structured,&capture::CaptureSessionController::completed,this,[this,capturePanel,release](const QString& directory) {
+        if (m_renderedPhotos) {
+            auto batch = std::move(*m_renderedPhotos);
+            m_renderedPhotos.reset();
+            const bool saved = m_captureController->registerRenderedPhotos(directory, std::move(batch.shots), batch.rings, batch.size);
+            release();
+            if (!saved) {
+                const auto error = m_captureController->lastError();
+                capturePanel->setStatusText(error);
+                emit logError(error);
+                return;
+            }
+            const auto message = workspaceTr("真实渲染拍摄完成：%1").arg(directory);
+            capturePanel->setStatusText(message);
+            emit logInfo(message);
+            emit statusMessage(message, 5000);
+            return;
+        }
         release();capturePanel->setStatusText(workspaceTr("结构光拍摄完成：%1").arg(directory));
         m_ui.propertyPanel->reconstructPanel()->setImageDirectory(directory);
         emit logInfo(workspaceTr("Structured-light capture completed: %1").arg(directory));
         emit statusMessage(workspaceTr("拍摄完成，可在图像重建页生成点云"),5000);
     });
     connect(m_structured,&capture::CaptureSessionController::failed,this,[this,capturePanel,release](const QString& error) {
+        m_renderedPhotos.reset();
         release();capturePanel->setStatusText(error);emit logError(error);
     });
-    connect(m_structured,&capture::CaptureSessionController::cancelled,this,[capturePanel,release](const QString&) {
-        release();capturePanel->setStatusText(workspaceTr("结构光拍摄已取消"));
+    connect(m_structured,&capture::CaptureSessionController::cancelled,this,[this,capturePanel,release](const QString&) {
+        const auto text = m_renderedPhotos ? workspaceTr("真实渲染拍摄已取消") : workspaceTr("结构光拍摄已取消");
+        m_renderedPhotos.reset();
+        release();capturePanel->setStatusText(text);
     });
-    connect(m_ui.captureToolAction, &QAction::toggled, this, [this](bool visible) {
-        m_ui.propertyPanel->showCapturePanel(visible);
+    connect(m_ui.captureToolAction, &QAction::triggered, this, [this] {
+        if (m_stepViewer) emit stepViewportRequested(m_stepViewer);
+        m_ui.propertyPanel->showCapturePanel(true);
     });
     connect(capturePanel, &CapturePanel::baseDirectoryChanged,
             m_captureController, &CaptureController::setBaseDirectory);
@@ -78,6 +126,7 @@ void CaptureWorkspaceController::connectUi()
     connect(m_captureController, &CaptureController::batchStateChanged,
             this, [this, capturePanel](bool running) {
                 capturePanel->setBusy(running);
+                emit captureBusyChanged(running);
                 // The orbit sweep drives the camera directly, so the panel must
                 // stop echoing it back while the batch owns the pose.
                 m_ui.propertyPanel->cameraPanel()->setFeedbackSuppressed(running);
@@ -87,7 +136,8 @@ void CaptureWorkspaceController::connectUi()
                     // The pose was restored while feedback was still suppressed,
                     // so re-read the live camera instead of trusting the stale
                     // readout to happen to match.
-                    m_ui.propertyPanel->cameraPanel()->setParameters(m_ui.viewer->cameraParameters());
+                    auto* viewer = m_stepViewer ? m_stepViewer.data() : m_ui.viewer;
+                    m_ui.propertyPanel->cameraPanel()->setParameters(viewer->cameraParameters());
                 }
             });
     connect(m_captureController, &CaptureController::captureFailed,
@@ -104,22 +154,18 @@ bool CaptureWorkspaceController::startStructuredScan(bool multipleStations,const
 {
     auto* panel=m_ui.propertyPanel->capturePanel();
     if(m_structured->isRunning())return false;
-    emit documentViewportRequested();
+    auto* viewer = showCaptureViewport();
     try {
-        const auto camera=m_ui.viewer->cameraParameters();
+        const auto camera=viewer->cameraParameters();
         if(camera.parallelProjection)throw std::invalid_argument("Structured-light capture requires a perspective camera");
         auto options=panel->structuredOptions();options.fieldOfViewDegrees=camera.fieldOfView;
         // The material is a property of the model, not of this capture, so the
         // scan uses exactly the values the viewport preview is showing.
-        const auto material=m_ui.propertyPanel->presentation();
+        const auto material = m_stepViewer ? ObjectPresentation{} : m_ui.propertyPanel->presentation();
         options.material.metallic=material.metallic;
         options.material.roughness=material.roughness;
         if(options.renderBackend=="mitsuba") {
-            QStringList prefix;
-            const auto python=ProjectPaths::pythonInterpreter(prefix);
-            const auto worker=QDir(ProjectPaths::projectRoot()).filePath("core/reconstruction/render_structured_light.py");
-            m_structured->setBackend(new capture::MitsubaBackend(python,prefix,worker,
-                options.samplesPerPixel,options.maxPathDepth,options.randomSeed));
+            m_structured->setBackend(mitsubaBackend(options));
         } else if(options.renderBackend=="vtk")m_structured->setBackend(new capture::VtkProjectionBackend);
         else throw std::invalid_argument("Unknown capture rendering backend");
         QString directory=outputDirectory;
@@ -133,7 +179,7 @@ bool CaptureWorkspaceController::startStructuredScan(bool multipleStations,const
             {camera.target[0],camera.target[1],camera.target[2]},{camera.up[0],camera.up[1],camera.up[2]});
         if(!multipleStations)options.distance=std::hypot(camera.position[0]-camera.target[0],
             camera.position[1]-camera.target[1],camera.position[2]-camera.target[2]);
-        auto job=capture::planScan(m_ui.viewer->captureGeometry(),options,directory,multipleStations?nullptr:&pose);
+        auto job=capture::planScan(viewer->captureGeometry(),options,directory,multipleStations?nullptr:&pose);
         panel->setStructuredBusy(true);emit captureBusyChanged(true);
         if(!m_structured->start(std::move(job))) {
             panel->setStructuredBusy(false);emit captureBusyChanged(false);
@@ -208,10 +254,15 @@ void CaptureWorkspaceController::captureViewport(VTKViewer* viewer)
 
 void CaptureWorkspaceController::capturePhoto()
 {
-    emit documentViewportRequested();
+    if (m_structured->isRunning()) return;
+    auto* viewer = showCaptureViewport();
+    if (m_ui.propertyPanel->capturePanel()->structuredOptions().renderBackend == "mitsuba") {
+        startRenderedPhotos(viewer, {}, 0.);
+        return;
+    }
     const RenderPanel* renderPanel = m_ui.propertyPanel->renderPanel();
     if (m_captureController->captureSingle(renderPanel->outputWidth(),
-                                           renderPanel->outputHeight())) {
+                                           renderPanel->outputHeight(), m_stepViewer)) {
         const CaptureShot& shot = m_captureController->shots().back();
         emit logInfo(workspaceTr("Photo captured: %1/%2").arg(shot.groupName, shot.imageName));
     }
@@ -219,7 +270,8 @@ void CaptureWorkspaceController::capturePhoto()
 
 void CaptureWorkspaceController::captureOrbit(double distance)
 {
-    emit documentViewportRequested();
+    if (m_structured->isRunning()) return;
+    auto* viewer = showCaptureViewport();
     // Five latitude rings at 30-degree longitude steps cover the body, while
     // one canonical pose at each pole avoids twelve duplicate images there.
     // The plan is externalised in config/capture.conf.
@@ -229,12 +281,16 @@ void CaptureWorkspaceController::captureOrbit(double distance)
     } catch (const std::exception&) {
         rings = sphericalCaptureRings();
     }
+    if (m_ui.propertyPanel->capturePanel()->structuredOptions().renderBackend == "mitsuba") {
+        startRenderedPhotos(viewer, rings, distance);
+        return;
+    }
 
     const RenderPanel* renderPanel = m_ui.propertyPanel->renderPanel();
     const std::size_t before = m_captureController->shots().size();
     if (m_captureController->captureOrbit(rings, distance,
                                           renderPanel->outputWidth(),
-                                          renderPanel->outputHeight())) {
+                                          renderPanel->outputHeight(), m_stepViewer)) {
         const std::size_t captured = m_captureController->shots().size() - before;
         emit logInfo(workspaceTr("Spherical capture finished: %1 photos on a 30-degree grid")
                     .arg(captured));
@@ -243,7 +299,140 @@ void CaptureWorkspaceController::captureOrbit(double distance)
 
 void CaptureWorkspaceController::syncCaptureDistance()
 {
-    m_ui.propertyPanel->capturePanel()->setDefaultDistance(
-        m_captureController->currentDistance());
+    const double distance = m_stepViewer ? OrbitCamera::fromCamera(m_stepViewer->cameraParameters()).distance
+                                        : m_captureController->currentDistance();
+    m_ui.propertyPanel->capturePanel()->setDefaultDistance(distance);
+}
+
+VTKViewer* CaptureWorkspaceController::showCaptureViewport()
+{
+    if (m_stepViewer) {
+        emit stepViewportRequested(m_stepViewer);
+        return m_stepViewer;
+    }
+    emit documentViewportRequested();
+    return m_ui.viewer;
+}
+
+void CaptureWorkspaceController::chooseStepSource()
+{
+    if (m_structured->isRunning()) return;
+    const auto path = QFileDialog::getOpenFileName(m_dialogParent, workspaceTr("选择拍摄用的 STEP 模型"),
+        m_stepPath, workspaceTr("STEP 文件 (*.step *.stp)"));
+    if (path.isEmpty() || m_structured->isRunning()) return;
+    LoadedModel model;
+    QString error;
+    StepModelLoader loader(StepModelLoader::Placement::Preserve);
+    auto* panel = m_ui.propertyPanel->capturePanel();
+    if (!loader.load(path, model, error)) {
+        panel->setStatusText(error);
+        emit logError(error);
+        return;
+    }
+    if (!m_stepViewer) {
+        m_stepViewer = new VTKViewer(m_dialogParent, nullptr, false);
+        m_stepViewer->setObjectName("stepCaptureViewport");
+        auto* render = m_ui.propertyPanel->renderPanel();
+        connect(render, &RenderPanel::backgroundColorChanged, m_stepViewer, &VTKViewer::setBackgroundColor);
+        connect(render, &RenderPanel::lightingChanged, m_stepViewer, &VTKViewer::setLightingEnabled);
+        const auto presentation = render->presentation();
+        m_stepViewer->setBackgroundColor(presentation.background);
+        m_stepViewer->setLightingEnabled(presentation.lighting);
+    }
+    m_stepPath = model.sourcePath;
+    m_stepViewer->setBodyShape(model.shape);
+    m_stepViewer->setParallelProjection(false);
+    emit stepViewportRequested(m_stepViewer);
+    m_stepViewer->resetCamera();
+    syncCaptureDistance();
+    panel->setCaptureSource(m_stepPath);
+    panel->setStatusText(workspaceTr("已载入拍摄对象：%1").arg(QFileInfo(path).fileName()));
+}
+
+void CaptureWorkspaceController::useMainSource()
+{
+    if (m_structured->isRunning()) return;
+    emit documentViewportRequested();
+    if (m_stepViewer) emit stepViewportDismissed(m_stepViewer);
+}
+
+void CaptureWorkspaceController::detachStepViewport(VTKViewer* viewer)
+{
+    if (viewer != m_stepViewer) return;
+    m_stepViewer.clear();
+    m_ui.propertyPanel->capturePanel()->setCaptureSource({});
+    syncCaptureDistance();
+}
+
+void CaptureWorkspaceController::startRenderedPhotos(
+    VTKViewer* viewer, const std::vector<OrbitRing>& rings, double distance)
+{
+    auto* panel = m_ui.propertyPanel->capturePanel();
+    try {
+        auto geometry = viewer->captureGeometry();
+        if (geometry.triangles.empty()) {
+            panel->setStatusText(workspaceTr("请选择有可渲染曲面的 STEP 模型。"));
+            return;
+        }
+        auto camera = viewer->cameraParameters();
+        camera.parallelProjection = false;
+        const auto current = OrbitCamera::fromCamera(camera);
+        auto options = panel->structuredOptions();
+        const auto material = m_stepViewer ? ObjectPresentation{} : m_ui.propertyPanel->presentation();
+        options.material.metallic = material.metallic;
+        options.material.roughness = material.roughness;
+        const auto* render = m_ui.propertyPanel->renderPanel();
+        const QSize size(render->outputWidth(), render->outputHeight());
+
+        capture::RenderJob job;
+        job.rgbPhotos = true;
+        job.geometry = std::move(geometry);
+        job.material = options.material;
+        job.camera.width = size.width();
+        job.camera.height = size.height();
+        const double focal = size.height() / (2 * std::tan(camera.fieldOfView * std::acos(-1.) / 360.));
+        job.camera.K = {focal, 0, size.width() / 2., 0, focal, size.height() / 2., 0, 0, 1};
+        job.ambient = panel->photoAmbient();
+        job.lightIntensity = 2.5;
+        job.referenceDistance = rings.empty() ? current.distance : distance;
+        RenderedPhotos batch{{}, rings, size};
+        const auto add = [&](const CameraParameters& view, const OrbitParameters& orbit) {
+            const int index = static_cast<int>(batch.shots.size());
+            const auto pose = capture::lookAt({view.position[0], view.position[1], view.position[2]},
+                {view.target[0], view.target[1], view.target[2]}, {view.up[0], view.up[1], view.up[2]});
+            job.stations.push_back({QString("s%1").arg(index, 3, 10, QLatin1Char('0')), pose});
+            CaptureShot shot;
+            shot.imageName = capture::rgbPhotoName(index);
+            shot.azimuthDeg = orbit.azimuthDeg;
+            shot.elevationDeg = orbit.elevationDeg;
+            shot.distance = orbit.distance;
+            shot.camera = view;
+            batch.shots.push_back(shot);
+        };
+        if (rings.empty()) add(camera, current);
+        for (const auto& ring : rings)
+            for (int i = 0; i < ring.count; ++i) {
+                const OrbitParameters orbit{distance, i * 360. / ring.count, ring.elevationDeg};
+                add(OrbitCamera::toCamera(orbit, camera, !m_stepViewer), orbit);
+            }
+        job.directory = m_captureController->createGroupDirectory();
+        if (job.directory.isEmpty()) return;
+        job.id = QDir(job.directory).dirName();
+        m_structured->setBackend(mitsubaBackend(options));
+        m_renderedPhotos = std::move(batch);
+        panel->setStructuredBusy(true);
+        panel->setStatusText(workspaceTr("正在准备真实渲染拍摄…"));
+        emit captureBusyChanged(true);
+        if (!m_structured->start(std::move(job))) {
+            m_renderedPhotos.reset();
+            panel->setStructuredBusy(false);
+            emit captureBusyChanged(false);
+            throw std::runtime_error(m_structured->lastError().toStdString());
+        }
+    } catch (const std::exception& failure) {
+        const auto error = QString::fromUtf8(failure.what());
+        panel->setStatusText(error);
+        emit logError(error);
+    }
 }
 

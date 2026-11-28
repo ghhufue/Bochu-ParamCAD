@@ -37,11 +37,17 @@ public:
     void setStatusText(const QString& text);
     void setBusy(bool busy);
     void setStructuredBusy(bool busy);
+    void setCaptureSource(const QString& path);
+    void setOutputSize(QSize size);
+    double photoAmbient() const;
     capture::ScanOptions structuredOptions() const;
     void setStructuredOptions(const capture::ScanOptions& options);
 
 signals:
     void baseDirectoryChanged(const QString& directory);
+    void stepSourceRequested();
+    void mainSourceRequested();
+    void outputSizeChanged(QSize size);
     void capturePhotoRequested();
     // Fixed 30-degree longitude/latitude grid: five 12-shot rings plus the two
     // poles, always looking at the centred model origin (62 images total).
@@ -62,6 +68,12 @@ private:
     QTreeWidget* m_shots = nullptr;
     QLabel* m_status = nullptr;
     QLabel* m_aspectHint = nullptr;
+    QLineEdit* m_stepSource = nullptr;
+    QPushButton* m_stepBrowse = nullptr;
+    QPushButton* m_useMain = nullptr;
+    QGroupBox* m_renderGroup = nullptr;
+    std::array<QSpinBox*,2> m_photoSize{};
+    QDoubleSpinBox* m_ambient = nullptr;
     QGroupBox* m_structuredGroup = nullptr;
     std::array<QSpinBox*,5> m_scanSizes{};
     QDoubleSpinBox* m_baseline = nullptr;

@@ -89,6 +89,9 @@ RenderPanel::RenderPanel(QWidget* parent)
 
     connect(m_backgroundButton, &QPushButton::clicked, this, &RenderPanel::chooseBackgroundColor);
     connect(m_lighting, &QCheckBox::toggled, this, &RenderPanel::lightingChanged);
+    for (auto* spin : {m_width, m_height}) connect(spin, &QSpinBox::valueChanged, this, [this] {
+        emit outputSizeChanged({outputWidth(), outputHeight()});
+    });
     connect(captureButton, &QPushButton::clicked, this, &RenderPanel::captureRequested);
     connect(browseButton, &QPushButton::clicked, this, &RenderPanel::textureBrowseRequested);
     connect(clearButton, &QPushButton::clicked, this, &RenderPanel::textureCleared);
@@ -107,6 +110,15 @@ int RenderPanel::outputWidth() const
 int RenderPanel::outputHeight() const
 {
     return m_height->value();
+}
+
+void RenderPanel::setOutputSize(QSize size)
+{
+    const QSize before(outputWidth(), outputHeight());
+    const QSignalBlocker width(m_width), height(m_height);
+    m_width->setValue(size.width());
+    m_height->setValue(size.height());
+    if (const QSize actual(outputWidth(), outputHeight()); actual != before) emit outputSizeChanged(actual);
 }
 
 void RenderPanel::setTexturePath(const QString& path)
@@ -138,9 +150,9 @@ RenderPresentation RenderPanel::presentation() const
 }
 void RenderPanel::setPresentation(const RenderPresentation& state)
 {
+    setOutputSize({state.width, state.height});
     const QSignalBlocker block(this);
     m_backgroundColor=state.background; updateColorButton(); m_lighting->setChecked(state.lighting);
-    m_width->setValue(state.width); m_height->setValue(state.height);
     m_textureAxis->setCurrentIndex(state.textureProjection); setTextureEnabled(state.textureEnabled);
     setTexturePath(state.texturePath);
 }

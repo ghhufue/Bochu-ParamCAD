@@ -34,6 +34,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QPainter>
 #include <QPushButton>
 #include <QSurfaceFormat>
 #include <QScopeGuard>
@@ -204,8 +205,198 @@ void waitForAnalysis(QLabel* status, int timeout = 30000)
     require(!status->text().startsWith(QStringLiteral("正在后台")), "background analysis completed within deadline");
 }
 
+QDialog* openFacePhotoPreview(QWidget* boundaryPage, const QString& calibration, int timeout)
+{
+    auto* photoButton = boundaryPage->findChild<QPushButton*>("inspectFacePhotosButton");
+    require(photoButton && photoButton->isEnabled(), "selected fitted plane offers photo inspection");
+    bool selected = false;
+    QTimer::singleShot(0, boundaryPage, [&] {
+        const auto* window = boundaryPage->window();
+        auto* picker = window->findChild<QFileDialog*>();
+        if (!picker) return;
+        picker->setAttribute(Qt::WA_DontShowOnScreen);
+        picker->selectFile(calibration);
+        selected = true;
+        QMetaObject::invokeMethod(picker, "accept", Qt::QueuedConnection);
+    });
+    photoButton->click();
+    require(selected, "the photo inspection accepts the selected calibration file");
+    QElapsedTimer elapsed;
+    elapsed.start();
+    QDialog* preview = nullptr;
+    while (!(preview = boundaryPage->findChild<QDialog*>("facePhotoVisibilityDialog")) &&
+           !photoButton->isEnabled() && elapsed.elapsed() < timeout) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+        QThread::msleep(5);
+    }
+    require(preview, "selected fitted patch loads a calibrated photo overlay");
+    return preview;
+}
+
+void verifyFacePhotoWorkflow(QWidget* boundaryPage, PointCloudDocument* document, const QTemporaryDir& temp)
+{
+    QImage image(320, 240, QImage::Format_RGB32);
+    image.fill(Qt::darkGray);
+    require(image.save(temp.filePath("face-photo.png")), "write photo fixture");
+    const QJsonObject intrinsics{{"model", "PINHOLE"}, {"width", 320}, {"height", 240},
+        {"params", QJsonArray{40, 40, 160, 120}}};
+    const QJsonObject pose{{"qvec", QJsonArray{1, 0, 0, 0}}, {"position", QJsonArray{.032, .021, 0}}};
+    const QJsonObject photo{{"name", "face-photo.png"}, {"camera", "base"}, {"camera_to_world", pose}};
+    QFile manifest(temp.filePath("camera_info.json"));
+    require(manifest.open(QIODevice::WriteOnly), "write camera fixture");
+    manifest.write(QJsonDocument(QJsonObject{{"unit", "m"},
+        {"cameras", QJsonObject{{"base", intrinsics}}}, {"images", QJsonArray{photo}}}).toJson());
+    manifest.close();
+
+    const auto revision = document->revision();
+    auto* preview = openFacePhotoPreview(boundaryPage, manifest.fileName(), 10000);
+    const auto* views = preview->findChild<QComboBox*>("facePhotoViewSelector");
+    const auto* status = preview->findChild<QLabel*>("facePhotoViewStatus");
+    require(views && views->count() == 1 && views->currentText().contains("100%") &&
+            status && status->text().contains(QStringLiteral("原图像素")),
+            "photo workflow shows the visible fitted patch and its original pixel bounds");
+    require(document->revision() == revision, "photo inspection leaves point-cloud annotations unchanged");
+    preview->close();
+}
+
+void verifyPreparedFacePhotos(MainWindow& window, PointCloudDocument* document, const QTemporaryDir& temp)
+{
+    const auto directory = temp.filePath("calibrated photos");
+    const QDir folder(directory);
+    require(folder.mkpath("images"), "create the calibrated photo folder");
+    QImage image(320, 240, QImage::Format_RGB32);
+    image.fill(QColor(28, 32, 41));
+    {
+        QPainter painter(&image);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(187, 190, 195));
+        painter.drawPolygon(QPolygon{{53, 50}, {220, 50}, {266, 97}, {266, 190}, {172, 190},
+                                     {172, 144}, {156, 144}, {156, 190}, {53, 190}});
+        painter.setBrush(QColor(28, 32, 41));
+        painter.drawEllipse(QPoint(113, 117), 30, 30);
+    }
+    const QStringList names{"front.png", "behind.png"};
+    for (const auto& name : names) require(image.save(folder.filePath("images/" + name)), "write original photo");
+    const QJsonObject calibration{{"model", "PINHOLE"}, {"width", 320}, {"height", 240},
+        {"params", QJsonArray{40, 40, 160, 120}}};
+    QJsonArray frames;
+    for (int i = 0; i < names.size(); ++i) {
+        const QJsonObject pose{{"qvec", i ? QJsonArray{0, 0, 1, 0} : QJsonArray{1, 0, 0, 0}},
+            {"position", QJsonArray{.032, .021, 0}}};
+        frames.push_back(QJsonObject{{"name", names.at(i)}, {"camera", "rig"}, {"camera_to_world", pose}});
+    }
+    QFile manifest(folder.filePath("rig.json"));
+    require(manifest.open(QIODevice::WriteOnly), "create camera fixture");
+    manifest.write(QJsonDocument(QJsonObject{{"unit", "m"}, {"cameras", QJsonObject{{"rig", calibration}}},
+        {"images", frames}}).toJson());
+    manifest.close();
+
+    auto* pages = window.findChild<QTabWidget*>("pointCloudPages");
+    auto* photos = window.findChild<QWidget*>("cloudPhotosPage");
+    auto* tree = window.findChild<QTreeWidget*>("pointCloudRelationshipTree");
+    auto* relations = window.findChild<QTreeWidget*>("cloudRelationsTree");
+    require(pages && photos && tree && relations &&
+            pages->indexOf(photos) == pages->indexOf(relations->parentWidget()) + 1 &&
+            pages->indexOf(tree->parentWidget()) >= 0 && photos != tree->parentWidget(),
+            "Photos is a peer of Sets and Relations");
+    window.findChild<PropertyPanel*>()->showPointCloudProperties();
+    pages->setCurrentWidget(photos);
+    auto* button = photos->findChild<QPushButton*>("detectCloudPhotoEdgesButton");
+    auto* state = photos->findChild<QLabel*>("cloudPhotoEvidenceStatus");
+    require(button && state && button->isVisible() && button->isEnabled(),
+            "fitted surfaces make photo detection available on the Photos page");
+    QTimer::singleShot(0, &window, [&] {
+        auto* picker = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+        if (!picker) return;
+        picker->setAttribute(Qt::WA_DontShowOnScreen);
+        picker->setDirectory(directory);
+        picker->selectFile(directory);
+        QMetaObject::invokeMethod(picker, "accept", Qt::QueuedConnection);
+    });
+    const auto revision = document->revision();
+    button->click();
+    auto wait = [&](const QString& message) {
+        QElapsedTimer elapsed; elapsed.start();
+        while (state->text().startsWith(message) && elapsed.elapsed() < 20000) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+            QThread::msleep(5);
+        }
+    };
+    wait(QStringLiteral("正在检测"));
+    require(state->text().contains(QStringLiteral("已检测 2 张")), qPrintable(state->text()));
+    contextAction(tree, findNode(tree, 1, document->selection().regions().front().id),
+                  "inspectCloudRegionPhotosAction");
+    wait(QStringLiteral("正在匹配"));
+    auto* dialog = window.findChild<QDialog*>("facePhotoVisibilityDialog");
+    require(dialog && dialog->isVisible(), qPrintable(state->text()));
+    const auto* views = dialog->findChild<QComboBox*>("facePhotoViewSelector");
+    const auto* status = dialog->findChild<QLabel*>("facePhotoViewStatus");
+    auto* detected = dialog->findChild<QCheckBox*>("showDetectedPhotoContour");
+    require(views && views->count() == 1 && views->currentText().contains("front.png"),
+            "only photographs with a visible part of the selected face appear");
+    require(status && status->text().contains(QStringLiteral("个图像边缘像素")) && detected && detected->isChecked(),
+            "detected image edges are ready and displayed by default");
+    auto* canvas = dialog->findChild<QWidget*>("facePhotoCanvas");
+    const auto overlay = canvas->grab().toImage();
+    detected->setChecked(false);
+    require(overlay != canvas->grab().toImage(), "toggling detected contours changes the photo pixels");
+    detected->setChecked(true);
+    const auto screenshot = qEnvironmentVariable("PARAMCAD_PHOTO_EVIDENCE_SCREENSHOT");
+    if (!screenshot.isEmpty()) require(dialog->grab().save(screenshot), "save photo contour workflow screenshot");
+    require(document->revision() == revision, "photo matching is read-only for the point cloud");
+    dialog->close();
+    document->clear();
+    require(state->text().isEmpty() && !button->isEnabled(), "clearing the cloud drops prepared photo evidence");
+}
+
+int previewFacePhotos(const QString& cloud, const QString& calibration, const QString& output)
+{
+    require(QDir().mkpath(output), "create photo preview directory");
+    MainWindow window;
+    window.setAttribute(Qt::WA_DontShowOnScreen);
+    window.show();
+    QCoreApplication::processEvents();
+    auto* viewer = window.findChild<VTKViewer*>();
+    auto* document = viewer->pointCloudDocument();
+    QString error;
+    require(document->load(cloud, error), qPrintable(error));
+    window.findChild<QPushButton*>("detectCloudSurfacesButton")->click();
+    waitForAnalysis(window.findChild<QLabel*>("pointCloudRelationStatus"), 180000);
+    auto* page = window.findChild<QWidget*>("cloudBoundaryPage");
+    window.findChild<QTabWidget*>("pointCloudPages")->setCurrentWidget(page);
+    auto* planes = page->findChild<QListWidget*>("planarJunctionFaces");
+    int largest = 0;
+    for (int row = 0; row < planes->count(); ++row) {
+        const int id = planes->item(row)->data(Qt::UserRole).toInt();
+        const int count = document->selection().regionPointCount(id);
+        if (!viewer->pointCloudSurfaceMesh(id) || count <= largest) continue;
+        largest = count;
+        planes->setCurrentRow(row);
+    }
+    require(largest > 0, "detected an observed planar patch");
+    auto* preview = openFacePhotoPreview(page, calibration, 180000);
+    auto* views = preview->findChild<QComboBox*>("facePhotoViewSelector");
+    require(views && views->count() > 1, "loaded multiple calibrated photos");
+    const auto save = [&](const QString& name) {
+        std::cout << qPrintable(views->currentText()) << std::endl;
+        require(preview->grab().save(QDir(output).filePath(name)), "save calibrated photo overlay");
+    };
+    std::cout << qPrintable(planes->currentItem()->text()) << ", " << views->count() << " views\n";
+    save("visible.png");
+    for (int i = 1; i < views->count(); ++i) {
+        const auto label = views->itemText(i);
+        const int percent = label.mid(label.lastIndexOf(" (") + 2).section('%', 0, 0).toInt();
+        if (percent <= 0 || percent >= 95) continue;
+        views->setCurrentIndex(i);
+        save("partial.png");
+        break;
+    }
+    return 0;
+}
+
 void verifyContourWorkflow(MainWindow& window, VTKViewer* viewer,
-                           const QTemporaryDir& temp)
+                           const QTemporaryDir& temp, bool photoEvidenceOnly = false)
 {
     QByteArray points;
     DetectedPointCloudSurface plane;
@@ -233,6 +424,10 @@ void verifyContourWorkflow(MainWindow& window, VTKViewer* viewer,
     document->addSurfaces({plane});
     require(document->selection().regions().size() == 1 && document->sourceUnit() == "m",
             "fitted metric plane is available to boundary inspection");
+    if (photoEvidenceOnly) {
+        verifyPreparedFacePhotos(window, document, temp);
+        return;
+    }
     auto* pages = window.findChild<QTabWidget*>("pointCloudPages");
     auto* boundaryPage = window.findChild<QWidget*>("cloudBoundaryPage");
     auto* planes = boundaryPage->findChild<QListWidget*>("planarJunctionFaces");
@@ -241,6 +436,7 @@ void verifyContourWorkflow(MainWindow& window, VTKViewer* viewer,
     require(planes && planes->count() == 1 && inspect, "the shared page lists the fitted plane");
     planes->setCurrentRow(0);
     require(inspect->isEnabled(), "a fitted plane can be inspected from the shared list");
+    verifyFacePhotoWorkflow(boundaryPage, document, temp);
     inspect->click();
     require(!planes->isVisible() && boundaryInspectionRenderer(viewer),
             "the inspection controls replace the shared list in the same page");
@@ -531,8 +727,18 @@ int main(int argc, char** argv)
             return previewCloud(QString::fromLocal8Bit(argv[2]),QString::fromLocal8Bit(argv[3]));
         if(argc==5 && QString::fromLocal8Bit(argv[1])=="--boundary-preview")
             return previewBoundaries(QString::fromLocal8Bit(argv[2]),QString::fromLocal8Bit(argv[3]),QString::fromLocal8Bit(argv[4]));
+        if(argc==5 && QString::fromLocal8Bit(argv[1])=="--face-photo-preview")
+            return previewFacePhotos(QString::fromLocal8Bit(argv[2]),QString::fromLocal8Bit(argv[3]),QString::fromLocal8Bit(argv[4]));
         QTemporaryDir temp;
         require(temp.isValid(), "temporary directory");
+        if (argc == 2 && QString::fromLocal8Bit(argv[1]) == "--prepared-face-photo-smoke") {
+            MainWindow window;
+            window.setAttribute(Qt::WA_DontShowOnScreen);
+            window.show();
+            application.processEvents();
+            verifyContourWorkflow(window, window.findChild<VTKViewer*>(), temp, true);
+            return 0;
+        }
         QFile ply(temp.filePath("cloud.ply"));
         require(ply.open(QIODevice::WriteOnly), "create cloud fixture");
         ply.write("ply\nformat ascii 1.0\nelement vertex 7\nproperty float x\n"
@@ -566,10 +772,10 @@ int main(int argc, char** argv)
         auto* property = window.findChild<PropertyPanel*>();
         auto* cadDock = window.findChild<QDockWidget*>("modelingDock");
         require(relationships && pages && tree && relationTree, "collection and relationship controls available");
-        require(property->isAncestorOf(relationships) && pages->count() == 4
+        require(property->isAncestorOf(relationships) && pages->count() == 5
                 && pages->tabText(0) == "集合" && pages->tabText(1) == "关系"
-                && pages->tabText(2) == "设置" && pages->tabText(3) == "交线与边界"
-                && pages->widget(3)->isAncestorOf(junctions),
+                && pages->tabText(2) == "照片" && pages->tabText(3) == "设置"
+                && pages->tabText(4) == "交线与边界" && pages->widget(4)->isAncestorOf(junctions),
                 "all point-cloud pages belong to Properties");
         require(!window.findChild<QTabWidget*>("structureTabs") && !cadDock->isAncestorOf(relationships),
                 "left CAD dock contains no duplicate point-cloud panel");

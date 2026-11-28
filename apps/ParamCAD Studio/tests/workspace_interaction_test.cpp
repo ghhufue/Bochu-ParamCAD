@@ -6,6 +6,7 @@
 #include "app/ModelingController.h"
 #include "app/ModelViewController.h"
 #include "io/StepModelLoader.h"
+#include "io/CalibratedPhotoSet.h"
 #include "io/ProjectStore.h"
 #include "app/ReconstructionController.h"
 #include "ui/panels/CapturePanel.h"
@@ -34,6 +35,8 @@
 #include <QDir>
 #include <QDoubleSpinBox>
 #include <QDialog>
+#include <QDockWidget>
+#include <QSpinBox>
 #include <QToolButton>
 #include <QElapsedTimer>
 #include <QEventLoop>
@@ -96,9 +99,118 @@ void verifyMainMenu(MainWindow& window)
     verify("Open Model", "&File");
     for (const auto* command : {"New Sketch", "Capture Image", "Reconstruct Point Cloud",
                                 "Analyze Surfaces and Relations", "Generate Closed B-Rep",
-                                "Parametric Modeling", "Edit parameters by text"}) {
+                                "Parametric Modeling", "Edit parameters by text", "Capture STEP..."}) {
         verify(command, "&Tools");
     }
+}
+
+bool sameVector(const double first[3], const double second[3]);
+
+void verifyStepCapture(MainWindow& window, VTKViewer* mainView, const QTemporaryDir& temp)
+{
+    const auto path = temp.filePath("offset-part.step");
+    STEPControl_Writer writer;
+    const auto shape = BRepPrimAPI_MakeBox(gp_Pnt(40, 20, 10), 10, 8, 6).Shape();
+    require(writer.Transfer(shape, STEPControl_AsIs) == IFSelect_RetDone &&
+            writer.Write(QFile::encodeName(path).constData()) == IFSelect_RetDone, "create offset STEP fixture");
+    const auto* document = mainView->pointCloudDocument();
+    const auto source = document->sourcePath();
+    const auto revision = document->revision();
+    const auto originalShape = mainView->displayedBody();
+    auto* properties = window.findChild<PropertyPanel*>();
+    auto* panel = properties->capturePanel();
+    auto* dock = window.findChild<QDockWidget*>("propertyDock");
+    dock->hide();
+    action(window, "Capture STEP...")->trigger();
+    require(dock->isVisible() && panel->isVisible(), "Tools opens the existing Capture page and Properties dock");
+    auto* browse = panel->findChild<QPushButton*>("captureStepBrowseButton");
+    QTimer::singleShot(0, &window, [&] {
+        auto* picker = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+        if (!picker) return;
+        picker->setAttribute(Qt::WA_DontShowOnScreen);
+        picker->selectFile(path);
+        QMetaObject::invokeMethod(picker, "accept", Qt::QueuedConnection);
+    });
+    browse->click();
+    auto* preview = window.findChild<VTKViewer*>("stepCaptureViewport");
+    auto* tabs = window.findChild<QTabWidget*>("viewportTabs");
+    require(preview && tabs->currentWidget() == preview && preview->hasBody() && !preview->hasPointCloud(),
+            "the STEP model is shown by itself in the capture viewport");
+    const auto centered = preview->cameraParameters();
+    const double expected[] = {45, 24, 13};
+    require(sameVector(centered.target, expected), "STEP keeps its file placement for photo calibration");
+    panel->findChild<QSpinBox*>("capturePhotoWidth")->setValue(160);
+    panel->findChild<QSpinBox*>("capturePhotoHeight")->setValue(120);
+    require(properties->renderPanel()->outputWidth() == 160 && properties->renderPanel()->outputHeight() == 120,
+            "the existing render and capture pages share photo output dimensions");
+    const auto root = temp.filePath("step-photos");
+    panel->setBaseDirectory(root);
+    emit panel->baseDirectoryChanged(root);
+    auto* capture = window.findChild<CaptureController*>();
+    auto* photo = panel->findChild<QPushButton*>("capturePhotoButton");
+    const auto screenshotRoot = qEnvironmentVariable("PARAMCAD_STEP_CAPTURE_PREVIEW_DIR");
+    const auto verify = [&](std::size_t first, std::size_t count, const QString& screenshot) {
+        require(capture->shots().size() == first + count, "capture publishes every successful photo");
+        const auto shot = capture->shots()[first];
+        const QDir group(QDir(root).filePath(shot.groupName));
+        const auto calibrated = multiview::loadCalibratedPhotos(group.filePath("manifest.json"), "m");
+        require(calibrated.size() == count && calibrated.front().camera.imageSize == QSize(160, 120),
+                "camera manifest and original photo dimensions load in the contour workflow");
+        require(std::abs(calibrated.front().camera.center.x - shot.camera.position[0]*.001) < 1e-8,
+                "STEP camera millimetres convert to point-cloud metres");
+        const QImage image(group.filePath(shot.imageName));
+        const auto center = image.pixelColor(80, 60);
+        const bool varying = center != image.pixelColor(5, 5);
+        require(varying, "capture shows the positioned part against the scene background");
+        if (!screenshotRoot.isEmpty() && !screenshot.isEmpty())
+            require(image.save(QDir(screenshotRoot).filePath(screenshot)), "save the verified capture example");
+        return center;
+    };
+    auto first = capture->shots().size();
+    photo->click();
+    const auto blue = verify(first, 1, "vtk.png");
+    require(blue.blue() > blue.red(), "VTK captures the blue preview surface");
+    first = capture->shots().size();
+    panel->findChild<QPushButton*>("captureOrbitButton")->click();
+    verify(first, 62, {});
+    require(tabs->currentWidget() == preview && sameVector(centered.position, preview->cameraParameters().position),
+            "spherical capture keeps the capture view active and restores its camera");
+    std::cout << "Verified VTK STEP capture, including the orbit." << std::endl;
+
+    if (qEnvironmentVariableIsSet("PARAMCAD_STEP_CAPTURE_MITSUBA")) {
+        auto* renderer = panel->findChild<QComboBox*>("scanRenderer");
+        renderer->setCurrentIndex(renderer->findData("mitsuba"));
+        panel->findChild<QSpinBox*>("scanSamples")->setValue(64);
+        const auto wait = [&] {
+            QElapsedTimer timer;
+            timer.start();
+            while (!photo->isEnabled() && timer.elapsed() < 120000) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+                QThread::msleep(10);
+            }
+            require(photo->isEnabled() && panel->findChild<QLabel*>("captureStatus")->text().contains("completed"),
+                    qPrintable(panel->findChild<QLabel*>("captureStatus")->text()));
+        };
+        first = capture->shots().size();
+        photo->click();
+        wait();
+        verify(first, 1, "mitsuba.png");
+        panel->findChild<QSpinBox*>("scanSamples")->setValue(1);
+        first = capture->shots().size();
+        panel->findChild<QPushButton*>("captureOrbitButton")->click();
+        wait();
+        verify(first, 62, {});
+        renderer->setCurrentIndex(renderer->findData("vtk"));
+        std::cout << "Verified Mitsuba STEP capture, including the orbit." << std::endl;
+    }
+    panel->findChild<QPushButton*>("captureMainSourceButton")->click();
+    QCoreApplication::processEvents();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    require(!window.findChild<VTKViewer*>("stepCaptureViewport") && mainView->hasPointCloud() &&
+            document->sourcePath() == source && document->revision() == revision &&
+            (originalShape.IsNull() ? mainView->displayedBody().IsNull() : mainView->displayedBody().IsSame(originalShape)),
+            "returning to the main view preserves its loaded cloud, analysis and CAD");
+    std::cout << "Returned to the main point-cloud view." << std::endl;
 }
 
 void chooseFile(MainWindow& window, QAction* command, const QString& path)
@@ -776,6 +888,7 @@ int main(int argc, char** argv)
         require(viewer->hasPointCloud()
                 && console->toPlainText().contains("Point Cloud loaded: 100 points"), "reconstruction completion loads cloud and preserves automation log");
         waitForCad(window, true);
+        verifyStepCapture(window, viewer, temp);
 
         const QString cadCloudPath = temp.filePath("cad-box.ply");
         QFile cadCloud(cadCloudPath);

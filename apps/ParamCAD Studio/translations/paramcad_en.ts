@@ -193,6 +193,18 @@
 </context>
 <context>
     <name>CapturePanel</name>
+    <message><source>输出宽度</source><translation>Output Width</translation></message>
+    <message><source>输出高度</source><translation>Output Height</translation></message>
+    <message><source>拍摄对象</source><translation>Capture Source</translation></message>
+    <message><source>选择 STEP…</source><translation>Choose STEP...</translation></message>
+    <message><source>使用主视图</source><translation>Use Main View</translation></message>
+    <message><source>主视图</source><translation>Main View</translation></message>
+    <message><source>渲染方式</source><translation>Rendering</translation></message>
+    <message><source>VTK · 客户端预览</source><translation>VTK · Client Preview</translation></message>
+    <message><source>普通照片环境光</source><translation>Ambient Light for Photos</translation></message>
+    <message><source>取消拍摄</source><translation>Cancel Capture</translation></message>
+    <message><source>共 62 个视角：经度每 30°，纬度取 -60°、-30°、0°、+30°、+60°，另加一个顶视图和一个底视图。</source><translation>62 views: longitude every 30°, latitudes -60°, -30°, 0°, +30°, +60°, and top and bottom views.</translation></message>
+    <message><source>普通照片的输出尺寸与「渲染」页同步。</source><translation>Photo dimensions are shared with the Render page.</translation></message>
     <message>
         <location filename="../src/ui/panels/CapturePanel.cpp" line="24"/>
         <source>浏览…</source>
@@ -1059,6 +1071,16 @@
 </context>
 <context>
     <name>MainWindow</name>
+    <message><source>拍摄 STEP…</source><translation>Capture STEP...</translation></message>
+    <message><source>打开拍摄页，可为 STEP 模型拍摄带标定信息的照片</source><translation>Open the Capture page to take calibrated photos of a STEP model.</translation></message>
+    <message><source>STEP 拍摄预览</source><translation>STEP Capture Preview</translation></message>
+    <message><source>选择拍摄用的 STEP 模型</source><translation>Select a STEP Model to Capture</translation></message>
+    <message><source>已载入拍摄对象：%1</source><translation>Capture source loaded: %1</translation></message>
+    <message><source>请选择有可渲染曲面的 STEP 模型。</source><translation>Choose a STEP model with renderable surfaces.</translation></message>
+    <message><source>正在准备真实渲染拍摄…</source><translation>Preparing path-traced capture...</translation></message>
+    <message><source>真实渲染拍摄：%1/%2 张</source><translation>Path-traced capture: %1/%2 photos</translation></message>
+    <message><source>真实渲染拍摄完成：%1</source><translation>Path-traced capture completed: %1</translation></message>
+    <message><source>真实渲染拍摄已取消</source><translation>Path-traced capture cancelled</translation></message>
     <message>
         <source>B-Rep 检查</source>
         <translation>B-Rep Inspection</translation>
@@ -4140,6 +4162,9 @@ Full model rebuild validated; click &quot;Apply Preview&quot; to commit. The cha
 <context>
     <name>PointCloudRelationsPanel</name>
     <message><source>导出识别结果（AI 分析）…</source><translation>Export recognition results (AI analysis)…</translation></message>
+    <message><source>检测照片轮廓…</source><translation>Detect Photo Contours…</translation></message>
+    <message><source>照片</source><translation>Photos</translation></message>
+    <message><source>在照片中查看轮廓</source><translation>View Contour in Photos</translation></message>
     <message><source>面信息、点映射和原始点分开保存，附带按面查询脚本。</source><translation>Save surface metadata, point mappings and raw observations separately, with a surface inspection script.</translation></message>
 </context>
 
@@ -4156,6 +4181,21 @@ Full model rebuild validated; click &quot;Apply Preview&quot; to commit. The cha
 </context>
 <context>
     <name>PlanarJunctionPanel</name>
+    <message><source>在照片中定位面片…</source><translation>Locate Face in Photos…</translation></message>
+    <message><source>选择标定照片文件夹</source><translation>Select Calibrated Photo Folder</translation></message>
+    <message><source>已检测 %1 张照片。切到「集合」，右击面片查看轮廓。</source><translation>Detected contours in %1 photos. Switch to Sets and right-click a face to view them.</translation></message>
+    <message><source>正在检测照片轮廓…</source><translation>Detecting photo contours…</translation></message>
+    <message><source>正在匹配面片与照片中的检测轮廓…</source><translation>Matching the face to detected photo contours…</translation></message>
+    <message><source>这组照片里未找到该面片的可见区域。</source><translation>The face has no visible area in these photos.</translation></message>
+    <message><source>该面片在 %1 张照片中可见。</source><translation>The face is visible in %1 photos.</translation></message>
+    <message><source>
+仍可查看上一次成功检测的照片。</source><translation>
+Photos from the previous successful detection are still available.</translation></message>
+    <message><source>选择照片标定文件</source><translation>Select Photo Calibration</translation></message>
+    <message><source>照片标定和采集清单 (*.json)</source><translation>Photo Calibration and Capture Manifests (*.json)</translation></message>
+    <message><source>所选面片缺少受点云支持的有限网格。</source><translation>The selected face has no finite mesh supported by the point cloud.</translation></message>
+    <message><source>已检查 %1 张标定照片。</source><translation>Checked %1 calibrated photos.</translation></message>
+    <message><source>正在计算面片在照片中的投影与遮挡…</source><translation>Computing face projection and occlusion in photos…</translation></message>
     <message>
         <source>查看平面边界</source>
         <translation>Inspect Plane Boundary</translation>
@@ -4256,6 +4296,26 @@ Full model rebuild validated; click &quot;Apply Preview&quot; to commit. The cha
         <source>已拟合 %1 个面片，找到 %2 段交线。</source>
         <translation>Fitted %1 faces and found %2 intersection segments.</translation>
     </message>
+</context>
+<context>
+    <name>FacePhotoDialog</name>
+    <message><source>照片中的面片 · %1</source><translation>Face in Photos · %1</translation></message>
+    <message><source>%1% 可见</source><translation>%1% visible</translation></message>
+    <message><source>未投影到画幅内</source><translation>Outside the frame</translation></message>
+    <message><source>仅有边段采样</source><translation>Boundary samples only</translation></message>
+    <message><source>%1 (%2)</source><translation>%1 (%2)</translation></message>
+    <message><source>显示可见性叠图</source><translation>Show Visibility Overlay</translation></message>
+    <message><source>，轮廓未匹配</source><translation>, no contour matched</translation></message>
+    <message><source>显示检测轮廓</source><translation>Show Detected Contour</translation></message>
+    <message><source>图像检测轮廓</source><translation>Detected Photo Contour</translation></message>
+    <message><source>未匹配到可靠的图像轮廓。</source><translation>No reliable photo contour matched.</translation></message>
+    <message><source>匹配到 %1 个图像边缘像素。</source><translation>Matched %1 photo edge pixels.</translation></message>
+    <message><source>可见</source><translation>Visible</translation></message>
+    <message><source>遮挡</source><translation>Occluded</translation></message>
+    <message><source>未知</source><translation>Unknown</translation></message>
+    <message><source>无法读取标定照片：%1</source><translation>Cannot read calibrated photo: %1</translation></message>
+    <message><source>面片未投影到这张照片的画幅内。</source><translation>The face projects outside this photo.</translation></message>
+    <message><source>投影区域（原图像素）(%1, %2) – (%3, %4)。可见性根据现有点云与拟合面估计。</source><translation>Projection bounds (original pixels) (%1, %2) – (%3, %4). Visibility is estimated from the current cloud and fitted surfaces.</translation></message>
 </context>
 <context>
     <name>BrepInspectionTab</name>

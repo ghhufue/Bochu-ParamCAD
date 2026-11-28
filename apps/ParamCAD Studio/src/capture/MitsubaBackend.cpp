@@ -45,8 +45,9 @@ QString MitsubaBackend::validate(const RenderJob& job) const {
         return "Mitsuba rendering needs the bundled interpreter and worker; use a complete offline package";
     if(m_samples<1 || m_samples>4096 || m_depth<2 || m_depth>16 || m_seed<0)return "Invalid path tracing settings";
     for(const auto* device:{&job.camera,&job.projector})
-        if(std::abs(device->K[0]-device->K[4])>1e-7 || std::abs(device->K[2]-device->width*.5)>1e-7
-            || std::abs(device->K[5]-device->height*.5)>1e-7)
+        if((device == &job.camera || !job.rgbPhotos) &&
+           (std::abs(device->K[0]-device->K[4])>1e-7 || std::abs(device->K[2]-device->width*.5)>1e-7
+            || std::abs(device->K[5]-device->height*.5)>1e-7))
             return "Mitsuba adapter requires centered square-pixel pinhole devices";
     return {};
 }

@@ -46,12 +46,15 @@ public:
     void clearBoundaryInspection();
     void configureContourFit(double spacing, bool knownUnits);
     void setContourFitState(bool busy, bool ready, const QString& message = {});
+    void setPhotoEvidenceState(bool busy, bool ready, const QString& status);
 
 signals:
     void showAllBoundariesChanged(bool enabled);
     void automaticSurfaceDisplayChanged(bool enabled);
     void regionSurfaceDisplayRequested(int region, bool enabled);
     void boundaryInspectionRequested(int region);
+    void photoDetectionRequested();
+    void facePhotoInspectionRequested(int region);
     void boundaryInspectionLayersChanged(bool points, bool surface, bool outerRings, bool innerRings);
     void boundaryInspectionCloseRequested();
     void contourFitSettingsChanged();
@@ -109,6 +112,8 @@ private:
     bool m_busy = false;
     bool m_analysisExportBusy = false;
     bool m_boundaryActive = false;
+    bool m_photoBusy = false;
+    bool m_photosReady = false;
     QTabWidget* m_pages;
     QStackedWidget* m_boundaryPage;
     QWidget* m_boundaryInspection;
@@ -127,6 +132,8 @@ private:
     QDoubleSpinBox* m_contourLineTolerance;
     QDoubleSpinBox* m_contourCircleTolerance;
     QLabel* m_contourStatus;
+    QLabel* m_photoStatus;
+    QPushButton* m_detectPhotoEdges;
     QPushButton* m_fitContour;
     QPushButton* m_createContourSketch;
     double m_contourSpacing = 0;
@@ -156,6 +163,7 @@ private:
     QAction* m_showSurface;
     QAction* m_showPoints;
     QAction* m_inspectBoundary;
+    QAction* m_inspectPhotos;
     QAction* m_append;
     QAction* m_replace;
     QAction* m_removeRegion;

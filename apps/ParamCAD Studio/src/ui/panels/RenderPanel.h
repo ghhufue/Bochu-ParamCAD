@@ -3,6 +3,7 @@
 
 #include <QColor>
 #include <QString>
+#include <QSize>
 #include <QWidget>
 
 class QCheckBox;
@@ -20,6 +21,7 @@ public:
 
     int outputWidth() const;
     int outputHeight() const;
+    void setOutputSize(QSize size);
 
     // Texture controls report intents: ModelViewController owns the file dialog
     // and the viewport owns the texture itself, so these two are the
@@ -33,6 +35,7 @@ public:
 signals:
     void backgroundColorChanged(const QColor& color);
     void lightingChanged(bool enabled);
+    void outputSizeChanged(QSize size);
     void captureRequested();
 
     void textureBrowseRequested();

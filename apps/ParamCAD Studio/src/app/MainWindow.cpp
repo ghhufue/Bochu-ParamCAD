@@ -324,6 +324,12 @@ void MainWindow::createWorkspaceControllers()
     m_relationsPanel->setJunctionPanel(m_planarJunctionPanel);
     connect(m_planarJunctionPanel, &PlanarJunctionPanel::boundaryInspectionRequested,
             m_relationsPanel, &PointCloudRelationsPanel::boundaryInspectionRequested);
+    connect(m_relationsPanel, &PointCloudRelationsPanel::photoDetectionRequested,
+            m_planarJunctionPanel, &PlanarJunctionPanel::preparePhotos);
+    connect(m_relationsPanel, &PointCloudRelationsPanel::facePhotoInspectionRequested,
+            m_planarJunctionPanel, &PlanarJunctionPanel::inspectPreparedPhotos);
+    connect(m_planarJunctionPanel, &PlanarJunctionPanel::photoStateChanged,
+            m_relationsPanel, &PointCloudRelationsPanel::setPhotoEvidenceState);
     connect(m_planarJunctionPanel, &PlanarJunctionPanel::viewportRequested, this, [this](VTKViewer* viewer) {
         showViewportTab(viewer, tr("面片交线与边界"));
     });
@@ -384,13 +390,10 @@ void MainWindow::createWorkspaceControllers()
     connect(m_projectController, &ProjectController::projectPathChanged, this, [this](const QString& path) {
         setWindowTitle(tr("CAD 与点云工作台 — %1").arg(QFileInfo(path).fileName()));
     });
-    connect(capture, &CaptureController::batchStateChanged, m_projectController, &ProjectController::setCaptureBusy);
-    connect(capture, &CaptureController::batchStateChanged, this, [this](bool busy) {
+    connect(m_captureWorkspace, &CaptureWorkspaceController::captureBusyChanged, this, [this](bool busy) {
         m_captureBusy = busy;
-        if (busy) showDocumentViewport();
         m_viewportTabs->tabBar()->setEnabled(!busy);
     });
-    connect(m_captureWorkspace,&CaptureWorkspaceController::captureBusyChanged,this,[this](bool busy){m_captureBusy=busy;});
     connect(m_captureWorkspace,&CaptureWorkspaceController::captureBusyChanged,m_projectController,&ProjectController::setCaptureBusy);
 
     WorkspaceController* workspaces[] = {
@@ -514,9 +517,9 @@ void MainWindow::createActions()
     m_datumPlanesAction->setChecked(true);
     m_datumPlanesAction->setToolTip(tr("显示 XY、YZ 和 XZ 基准面"));
 
-    m_captureToolAction = new QAction(tr("拍摄"), this);
-    m_captureToolAction->setCheckable(true);
-    m_captureToolAction->setToolTip(tr("在属性面板中显示拍摄页"));
+    m_captureToolAction = new QAction(tr("拍摄 STEP…"), this);
+    m_captureToolAction->setObjectName(QStringLiteral("stepCaptureToolAction"));
+    m_captureToolAction->setToolTip(tr("打开拍摄页，可为 STEP 模型拍摄带标定信息的照片"));
 
     m_reconstructToolAction = new QAction(tr("重建点云"), this);
     m_reconstructToolAction->setCheckable(true);
@@ -656,7 +659,10 @@ void MainWindow::createCentralArea()
     connect(m_viewportTabs, &QTabWidget::tabCloseRequested, this, [this](int tab) {
         auto* page = m_viewportTabs->widget(tab);
         if (!page || page == m_documentViewport) return;
-        if (auto* viewer = viewportOf(page)) viewer->setRenderingActive(false);
+        if (auto* viewer = viewportOf(page)) {
+            if (m_captureWorkspace) m_captureWorkspace->detachStepViewport(viewer);
+            viewer->setRenderingActive(false);
+        }
         m_viewportTabs->removeTab(tab);
         page->hide();
         if (page != m_brepInspectionTab &&
@@ -734,6 +740,7 @@ void MainWindow::createDockPanels()
     propertyDock->setMinimumWidth(400);
     addDockWidget(Qt::RightDockWidgetArea, propertyDock);
     connect(m_projectionDebugAction, &QAction::triggered, propertyDock, &QWidget::show);
+    connect(m_captureToolAction, &QAction::triggered, propertyDock, &QWidget::show);
 
     m_console = new QPlainTextEdit(this);
     m_console->setReadOnly(true);
@@ -820,6 +827,13 @@ void MainWindow::connectUi()
     });
     connect(m_captureWorkspace, &CaptureWorkspaceController::documentViewportRequested,
             this, &MainWindow::showDocumentViewport);
+    connect(m_captureWorkspace, &CaptureWorkspaceController::stepViewportRequested, this, [this](VTKViewer* viewer) {
+        showViewportTab(viewer, tr("STEP 拍摄预览"));
+    });
+    connect(m_captureWorkspace, &CaptureWorkspaceController::stepViewportDismissed, this, [this](VTKViewer* viewer) {
+        const int index = m_viewportTabs->indexOf(viewer);
+        if (index >= 0) emit m_viewportTabs->tabCloseRequested(index);
+    });
     connect(m_closeAction, &QAction::triggered, m_modelViewController, &ModelViewController::closeModel);
     connect(m_closeAction, &QAction::triggered,
             m_pointCloudWorkspace, &PointCloudWorkspaceController::cancelCadReconstruction);
