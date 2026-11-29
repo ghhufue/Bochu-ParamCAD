@@ -1250,7 +1250,7 @@ void PointCloudWorkspaceController::onCadReconstructionFinished(const CadReconst
         QJsonObject details{{"partial_reconstruction",result.partialAssembly},
             {"features",qint64(m_modelingController->features().size())},
             {"document_revision",QString::number(m_document->revision())},{"cache",result.cache}};
-        if (result.closedBrep) details["brep_quality"] = closedBrepReport(*result.closedBrep);
+        if (result.closedBrep) details["brep_quality"] = closedBrepReport(*result.closedBrep, true);
         finishCliOperation(applied,
             applied?QString():commandError.isEmpty()?QStringLiteral("CAD result was cancelled, stale or not applied"):commandError,
             details);

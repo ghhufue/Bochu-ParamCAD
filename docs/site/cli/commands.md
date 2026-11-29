@@ -68,6 +68,10 @@ pcad reconstruct cad --offline --in cloud.ply --unit mm --output outputs/cad-leg
 
 闭合 B-Rep 导出 `model.step`、`model.brep`、`model.pcad` 和 `report.json`。报告包含自由边数、体积、点到边界的 RMS 和 P95，以及各格式的回读验证结果。参数化模式还会导出 `model.features.json`。原装配路径可能另有分离诊断。
 
+`brep_quality.attempts` 记录每次切分的容差、阶段、OCCT 告警、切分面来源、Cell 连通分量和分类证据。`preferred_attempt` 指向成功或进度最远的一次。每次尝试内的 Cell、切分面和共享面编号从 1 开始。`surface_coverage` 报告最终实体按面和按总面积统计的观测支撑，包括搜索容差、有支撑面积、无支撑面积和未测量面积。未得到最终实体时，该字段为 `null`。
+
+薄 Cell 的诊断在 `attempts[].cells[].thin_cell`。特征厚度按体积和总表面积估计，能找到相对平面时还会报告平面间隔、拟合残差及两侧观测证据。`wall_limit_patch_ids` 标明限制布尔容差的面片。`repair_of_attempt` 指向原尝试，`repaired_cutting_face_ids` 或 `tangent_adjustments` 记录局部重切调整的来源切分面。
+
 Studio 和原生 pcad 共享本地应用缓存。报告的 `cache` 对象列出本次查询阶段及其命中、未命中或绕过情况。缓存键绑定实际观测和生效设置，包含阶段实现与数据格式版本。实体推断的识别缓存版本还纳入实体推断源码与产品版本。legacy 装配按提取分组、边界准备、闭合和投影保存，单独修改投影参数可以复用前面的结果。开放部件及其诊断也可以复用。
 
 测试时可在启动进程前设置 `PCAD_CACHE_DIR`，把缓存放到独立目录。设置 `PCAD_DISABLE_CACHE=1` 可绕过缓存进行对照。Studio 的 **设置 → 清理点云缓存…** 可整体删除缓存；缓存的阶段、键和限制见[本地重建缓存](/modules/persistence#本地重建缓存)。打开 PLY 时只载入点云。主动执行表面识别或 CAD 重建时可复用匹配的计算缓存。保存并重开 PCAD 工程可恢复工程中的集合、关系和 CAD 模型。

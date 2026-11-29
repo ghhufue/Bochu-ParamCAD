@@ -9,6 +9,7 @@
 #include <gp_Pnt.hxx>
 #include <gp_Dir.hxx>
 
+#include <sstream>
 #include <unordered_map>
 
 namespace reconstruction::detail::closure {
@@ -35,7 +36,13 @@ inline std::pair<Vec3, Vec3> bounds(const Bnd_Box& box) {
 }
 
 struct CuttingGeometry {
-    std::vector<TopoDS_Face> faces;
+    struct Face {
+        TopoDS_Face shape;
+        BrepCuttingFace::Kind kind;
+        std::optional<PatchId> patchId;
+        std::optional<PatchId> mergedPatchId;
+    };
+    std::vector<Face> faces;
     std::vector<TopoDS_Shape> holeTools;
 };
 
@@ -53,7 +60,40 @@ std::vector<TopoDS_Face> fitFreeformFaces(const PointStore& points, const Surfac
 
 TopoDS_Solid partitionAndSelect(const PointStore& points, const KdTree& tree, const Bnd_Box& envelope,
     const CuttingGeometry& geometry, double spacing, double tolerance, double fuzzy,
-    const BrepClosureOptions& options, ClosedBrepResult& result, std::string& error,
-    const std::function<bool()>& cancelled, BrepInspectionAttempt* inspection);
+    const BrepClosureOptions& options, ClosedBrepResult& result, BrepInspectionAttempt& attempt,
+    std::string& error, const std::function<bool()>& cancelled, const SurfaceAnalysisResult& analysis,
+    const PointIndex& samples);
+
+struct WallGap {
+    double distanceMm;
+    std::optional<std::array<PatchId, 2>> patches;
+};
+
+WallGap minimumWallGap(const SurfaceAnalysisResult& analysis, const PointIndex& samples, double fallback);
+
+void assessThinCells(const CuttingGeometry& geometry, const SurfaceAnalysisResult& analysis, const PointIndex& samples,
+    const std::vector<Vec3>& centers, const std::vector<double>& areas, double thicknessThreshold, double fuzzy,
+    double tolerance, BrepInspectionAttempt& attempt, const std::function<bool()>& cancelled);
+
+struct ThinCellRepair {
+    CuttingGeometry geometry;
+    std::array<std::size_t, 2> cutters;
+    double cellVolumeMm3;
+};
+
+std::optional<ThinCellRepair> repairThinCell(const CuttingGeometry& geometry, const BrepInspectionAttempt& attempt,
+    double tolerance);
+
+std::optional<CuttingGeometry> alignTangentCylinders(const CuttingGeometry& geometry,
+    const SurfaceAnalysisResult& analysis, const PointIndex& samples, const BrepInspectionAttempt& attempt,
+    double spacing, double tolerance, std::vector<BrepTangentAdjustment>& adjusted);
+
+template<class Operation>
+void recordWarnings(const Operation& operation, const char* name, BrepInspectionAttempt& attempt) {
+    if (!operation.HasWarnings()) return;
+    std::ostringstream warnings;
+    operation.DumpWarnings(warnings);
+    attempt.warnings.push_back({name, warnings.str()});
+}
 
 } // namespace reconstruction::detail::closure

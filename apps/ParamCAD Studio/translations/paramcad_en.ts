@@ -4443,6 +4443,160 @@ Photos from the previous successful detection are still available.</translation>
         <source>%1 mm</source>
         <translation>%1 mm</translation>
     </message>
+    <message>
+        <source>切分尝试</source>
+        <translation>Partition attempt</translation>
+    </message>
+    <message>
+        <source>选中的切分面</source>
+        <translation>Selected cutting face</translation>
+    </message>
+    <message>
+        <source>重建证据</source>
+        <translation>Reconstruction evidence</translation>
+    </message>
+    <message>
+        <source>尝试 %1 · %2 mm</source>
+        <translation>Attempt %1 · %2 mm</translation>
+    </message>
+    <message>
+        <source>全部切分面</source>
+        <translation>All cutting faces</translation>
+    </message>
+    <message>
+        <source>切分面 %1</source>
+        <translation>Cutting face %1</translation>
+    </message>
+    <message>
+        <source>切分面准备完成</source>
+        <translation>Cutting faces prepared</translation>
+    </message>
+    <message>
+        <source>空间划分完成</source>
+        <translation>Space partitioned</translation>
+    </message>
+    <message>
+        <source>Cell 分类完成</source>
+        <translation>Cells classified</translation>
+    </message>
+    <message>
+        <source>内部 Cell 合并完成</source>
+        <translation>Inside cells merged</translation>
+    </message>
+    <message>
+        <source>最终表面构建完成</source>
+        <translation>Final surface built</translation>
+    </message>
+    <message>
+        <source>质检通过</source>
+        <translation>Quality checks passed</translation>
+    </message>
+    <message>
+        <source>外部锚点 %1 · Cell 连通分量 %2 · 内部连通分量 %3 · 共享面 %4</source>
+        <translation>Exterior anchors %1 · Cell components %2 · Inside components %3 · Shared faces %4</translation>
+    </message>
+    <message>
+        <source>平面</source>
+        <translation>Plane</translation>
+    </message>
+    <message>
+        <source>圆柱</source>
+        <translation>Cylinder</translation>
+    </message>
+    <message>
+        <source>圆锥</source>
+        <translation>Cone</translation>
+    </message>
+    <message>
+        <source>球面</source>
+        <translation>Sphere</translation>
+    </message>
+    <message>
+        <source>环面</source>
+        <translation>Torus</translation>
+    </message>
+    <message>
+        <source>自由曲面</source>
+        <translation>Freeform surface</translation>
+    </message>
+    <message>
+        <source>切分面 %1 · %2 · 面片 %3 · 实体面 %4 · 共享面 %5</source>
+        <translation>Cutting face %1 · %2 · Patch %3 · Solid faces %4 · Shared faces %5</translation>
+    </message>
+    <message>
+        <source>穿墙数 %1 · 法向票 %2（%3/%4 个采样）· 内部证据 %5</source>
+        <translation>Wall crossings %1 · Normal vote %2 (%3/%4 samples) · Inside evidence %5</translation>
+    </message>
+    <message>
+        <source>共享面 %1 · 相邻 Cell %2 · %3 mm² · 支撑率 %4 · 来源切分面 %5</source>
+        <translation>Shared face %1 · Adjacent cell %2 · %3 mm² · Support %4 · Source cutting faces %5</translation>
+    </message>
+    <message>
+        <source>表面覆盖率 %1% · 有支撑 %2 mm² · 无支撑 %3 mm² · 未测量 %4 mm²</source>
+        <translation>Surface coverage %1% · Supported %2 mm² · Unsupported %3 mm² · Unmeasured %4 mm²</translation>
+    </message>
+    <message>
+        <source>实体面 %1 · %2 mm² · 观测支撑 %3</source>
+        <translation>Solid face %1 · %2 mm² · Observation support %3</translation>
+    </message>
+    <message>
+        <source>OCCT 告警 · %1
+%2</source>
+        <translation>OCCT warning · %1
+%2</translation>
+    </message>
+    <message>
+        <source>局部重切 %1 · %2 mm</source>
+        <translation>Local repartition %1 · %2 mm</translation>
+    </message>
+    <message>
+        <source> · 薄 Cell</source>
+        <translation> · Thin cell</translation>
+    </message>
+    <message>
+        <source>布尔容差上限 %1 mm · 限制面片 %2、%3</source>
+        <translation>Boolean tolerance limit %1 mm · Limiting patches %2 and %3</translation>
+    </message>
+    <message>
+        <source>来自尝试 %1 · 合并切分面 %2、%3</source>
+        <translation>Based on attempt %1 · Merged cutting faces %2 and %3</translation>
+    </message>
+    <message>
+        <source>内切校正 · 切分面 %1 以切分面 %2 为参考 · 半径增加 %3 mm</source>
+        <translation>Internal tangency · Cutting face %1 aligned to face %2 · Radius increased by %3 mm</translation>
+    </message>
+    <message>
+        <source>合并来源面片 %1</source>
+        <translation>Merged source patch %1</translation>
+    </message>
+    <message>
+        <source>证据不足</source>
+        <translation>Insufficient evidence</translation>
+    </message>
+    <message>
+        <source>两侧有独立支撑</source>
+        <translation>Independent support on both sides</translation>
+    </message>
+    <message>
+        <source>疑似重复拟合平面</source>
+        <translation>Possibly duplicated planes</translation>
+    </message>
+    <message>
+        <source>薄 Cell · 特征厚度 %1 mm · 阈值 %2 mm · %3</source>
+        <translation>Thin cell · Characteristic thickness %1 mm · Threshold %2 mm · %3</translation>
+    </message>
+    <message>
+        <source>切分面 %1、%2 · 间隔 %3 mm · 合计拟合残差 %4 mm</source>
+        <translation>Cutting faces %1 and %2 · Gap %3 mm · Combined fit residual %4 mm</translation>
+    </message>
+    <message>
+        <source>共享观测 %1% · 两侧独占观测 %2%、%3%</source>
+        <translation>Shared observations %1% · Exclusive observations %2% and %3%</translation>
+    </message>
+    <message>
+        <source>薄 Cell %1 个</source>
+        <translation>Thin cells %1</translation>
+    </message>
 </context>
 <context>
     <name>MainWindow</name>

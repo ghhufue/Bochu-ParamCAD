@@ -47,14 +47,15 @@ void require(bool value, const std::string& error) {
     if (!value) throw std::runtime_error(error);
 }
 
-ClosedBrepResult run(Fixture fixture, const BrepClosureOptions& options = {}) {
+ClosedBrepResult run(Fixture fixture, const BrepClosureOptions& options = {},
+                     const PointStore* originalObservations = nullptr) {
     const PointStore points(std::move(fixture.samples));
     fixture.analysis.pointFingerprint = pointStoreFingerprint(points);
     fixture.analysis.unit = points.unit();
     fixture.analysis.options.detection.plane.distanceThreshold = .12;
     ClosedBrepResult result;
     std::string error;
-    if (!reconstructClosedBrep(points, fixture.analysis, options, result, error)) {
+    if (!reconstructClosedBrep(points, fixture.analysis, options, result, error, originalObservations)) {
         for (const auto& diagnostic : result.diagnostics) std::cerr << diagnostic << '\n';
         throw std::runtime_error(error);
     }
@@ -63,7 +64,8 @@ ClosedBrepResult run(Fixture fixture, const BrepClosureOptions& options = {}) {
     return result;
 }
 
-Fixture block(double innerFloor, bool oriented = true, bool freeform = false, bool stepped = false) {
+Fixture block(double innerFloor, bool oriented = true, bool freeform = false, bool stepped = false,
+              bool unobservedTopCenter = false) {
     Fixture f;
     const auto top = [&](double x, double y) {
         return freeform ? 8. + .018 * (x - 10) * (x - 10) + .009 * (y - 8) * (y - 8) : 8.;
@@ -79,6 +81,7 @@ Fixture block(double innerFloor, bool oriented = true, bool freeform = false, bo
     for (const double z : {0., 8.}) {
         if (z == 8 && freeform) continue;
         f.plane({0, 0, z == 0 ? -1. : 1.}, -z, [&](double u, double v) -> std::optional<Vec3> {
+            if (unobservedTopCenter && z == 8 && u > .15 && u < .85 && v > .15 && v < .85) return {};
             const Vec3 p{20 * u, 16 * v, z};
             const double radius = stepped && z == 8 ? 4.5 : 3.;
             if (innerFloor >= 0 && (z == 8 || innerFloor == 0) && std::hypot(p.x - 10, p.y - 8) < radius)
@@ -185,12 +188,12 @@ void verifyInspection() {
     options.collectInspection = true;
     const auto result = run(block(-1), options);
     require(result.inspection != nullptr, "Requested inspection snapshot is present");
-    const auto& attempt = result.inspection->attempt;
+    const auto& attempt = *result.attempts.at(result.preferredAttempt - 1);
     const auto labelCount = [&](BrepInspectionCell::Label label) {
         return std::count_if(attempt.cells.begin(), attempt.cells.end(),
                              [label](const auto& cell) { return cell.label == label && !cell.solid.IsNull(); });
     };
-    require(attempt.stage == BrepInspectionAttempt::Stage::Classified && attempt.error.empty() &&
+    require(attempt.stage == BrepInspectionAttempt::Stage::Validated && attempt.error.empty() &&
         attempt.number > 0 && attempt.fuzzyToleranceMm > 0 && attempt.cuttingFaces.size() == 6,
         "Successful inspection includes the cutting faces and attempt metadata");
     const auto inside = labelCount(BrepInspectionCell::Label::Inside);
@@ -200,11 +203,24 @@ void verifyInspection() {
         static_cast<std::size_t>(inside) == result.quality.insideSolidCount && anchors > 0 &&
         static_cast<std::size_t>(inside + outside + anchors) == attempt.cells.size(),
         "Inspection labels match the selected solid and exterior envelope");
+    require(attempt.exteriorAnchorCount == static_cast<std::size_t>(anchors) &&
+        attempt.cellComponentCount == 1 && attempt.insideComponentCount == 1 &&
+        attempt.cuttingFaceEvidence.size() == attempt.cuttingFaces.size() &&
+        std::all_of(attempt.cuttingFaceEvidence.begin(), attempt.cuttingFaceEvidence.end(), [](const auto& cutter) {
+            return cutter.patchId && cutter.sharedFaceCount > 0;
+        }), "Each observed block face is traced to the partition");
+    require(std::any_of(attempt.sharedFaces.begin(), attempt.sharedFaces.end(), [](const auto& face) {
+        return face.support && *face.support > .9 && face.observedWall && !face.cuttingFaces.empty();
+    }), "Inspection records shared-wall support with cutter provenance");
+    require(std::any_of(attempt.cells.begin(), attempt.cells.end(), [](const auto& cell) {
+        return cell.label == BrepInspectionCell::Label::Inside && cell.observedWallCrossings == 1 &&
+            cell.normalVote && cell.normalVoteSampleCount > 0 && cell.insideEvidence > 0;
+    }), "Inspection records the evidence for an inside cell");
     require(attempt.holeTools.empty() && attempt.solidBeforeHoleCuts.IsNull(),
         "Inspection has no hole cut geometry for an undrilled block");
 
     const auto stepped = run(block(2, true, false, true), options);
-    const auto& drilledAttempt = stepped.inspection->attempt;
+    const auto& drilledAttempt = *stepped.attempts.at(stepped.preferredAttempt - 1);
     require(stepped.quality.regularHoleToolCount == 2 && drilledAttempt.holeTools.size() == 2 &&
         !drilledAttempt.holeTools[0].IsNull() && !drilledAttempt.holeTools[1].IsNull() &&
         !drilledAttempt.solidBeforeHoleCuts.IsNull(), "Inspection retains the two coaxial stepped hole tools and their base");
@@ -225,8 +241,75 @@ void verifyInspection() {
     ClosedBrepResult failed;
     std::string error;
     require(!reconstructClosedBrep(points, open.analysis, options, failed, error) &&
-        failed.solid.IsNull() && failed.inspection && failed.inspection->attempt.cuttingFaces.size() == 1 &&
-        !failed.inspection->attempt.error.empty(), "Failed closure retains the available inspection geometry");
+        failed.solid.IsNull() && failed.inspection && failed.attempts.size() == 3 && failed.preferredAttempt == 3 &&
+        std::all_of(failed.attempts.begin(), failed.attempts.end(), [](const auto& attempt) {
+            return attempt->cuttingFaces.size() == 1 && !attempt->error.empty();
+        }), "Failed closure retains the evidence and geometry for every attempt");
+}
+
+void verifyCoverage(const ClosedBrepResult& complete) {
+    const auto partial = run(block(-1, true, false, false, true));
+    const PointStore source(block(-1).samples);
+    const auto fullSource = run(block(-1, true, false, false, true), {}, &source);
+    require(complete.quality.surfaceCoverage && partial.quality.surfaceCoverage,
+        "Both valid solids expose area coverage even with inspection geometry disabled");
+    const auto& full = *complete.quality.surfaceCoverage;
+    const auto& gap = *partial.quality.surfaceCoverage;
+    require(full.faces.size() == 6 && std::abs(full.surfaceAreaMm2 - 1216) < 1e-6 &&
+        full.unmeasuredAreaMm2 == 0 && full.coveredAreaMm2 > .99 * full.surfaceAreaMm2,
+        "Fully observed block has near-complete surface coverage");
+    require(partial.quality.p95ErrorMm < 1e-6 && gap.uncoveredAreaMm2 > 80 &&
+        std::abs(gap.coveredAreaMm2 + gap.uncoveredAreaMm2 + gap.unmeasuredAreaMm2 - gap.surfaceAreaMm2) < 1e-6 &&
+        std::any_of(gap.faces.begin(), gap.faces.end(), [](const auto& face) {
+            return face.sampleCount > 0 && face.coveredSampleCount < .75 * face.sampleCount;
+        }), "Missing observations on a fitted face remain visible despite a near-zero P95");
+    require(fullSource.quality.surfaceCoverage && fullSource.quality.surfaceCoverage->uncoveredAreaMm2 < 1e-6,
+        "Observations omitted from the working cloud still contribute to final surface coverage");
+}
+
+void verifyThinCells() {
+    auto duplicate = block(-1);
+    auto misplaced = std::get<PlaneEvidence>(duplicate.analysis.surfaces.at(4));
+    misplaced.plane.offset = -.06;
+    for (std::size_t i = 1; i < misplaced.supportPointIds.size(); i += 2) {
+        const auto p = duplicate.samples.at(misplaced.supportPointIds[i] - 1).position;
+        std::vector<PointId> newId;
+        duplicate.add({p.x, p.y, .12}, {0, 0, -1}, newId, true);
+        misplaced.supportPointIds[i] = newId.front();
+    }
+    duplicate.patch(misplaced);
+    const auto repaired = run(std::move(duplicate));
+    const auto& finalAttempt = *repaired.attempts.at(repaired.preferredAttempt - 1);
+    require(finalAttempt.repairOfAttempt && finalAttempt.repairedCuttingFaces,
+        "Overlapping near-duplicate cutters trigger a locally re-cut attempt");
+    const auto& original = *repaired.attempts.at(*finalAttempt.repairOfAttempt - 1);
+    require(original.fuzzyLimitMm > .1,
+        "Same-facing duplicated planes do not make the global boolean tolerance collapse");
+    require(std::any_of(original.cells.begin(), original.cells.end(), [](const auto& cell) {
+        return cell.thinCell && cell.thinCell->status == BrepThinCellEvidence::Status::DuplicatePlanes &&
+            cell.thinCell->planeGapMm && std::abs(*cell.thinCell->planeGapMm - .06) < .001 &&
+            cell.thinCell->sharedObservationFraction >= .5;
+    }), "The original attempt retains thin-cell evidence and both cutter IDs");
+    require(finalAttempt.cuttingFaceEvidence.size() + 1 == original.cuttingFaceEvidence.size() &&
+        std::count_if(finalAttempt.cuttingFaceEvidence.begin(), finalAttempt.cuttingFaceEvidence.end(),
+            [](const auto& face) { return face.mergedPatchId.has_value(); }) == 1 &&
+        std::none_of(finalAttempt.cells.begin(), finalAttempt.cells.end(), [](const auto& cell) {
+            return cell.thinCell && cell.thinCell->status == BrepThinCellEvidence::Status::DuplicatePlanes;
+        }), "The local repair removes the duplicate cutter");
+    compareVolume(repaired, 2560, 1e-6);
+
+    auto wall = block(-1);
+    for (auto& sample : wall.samples) sample.position.z *= .18 / 8;
+    std::get<PlaneEvidence>(wall.analysis.surfaces.at(5)).plane.offset = -.18;
+    const auto protectedWall = run(std::move(wall));
+    const auto& wallAttempt = *protectedWall.attempts.at(protectedWall.preferredAttempt - 1);
+    require(!wallAttempt.repairOfAttempt && wallAttempt.wallLimitPatches && wallAttempt.fuzzyLimitMm <= .018000001,
+        "Separately observed parallel faces still limit fuzzy tolerance");
+    require(std::any_of(wallAttempt.cells.begin(), wallAttempt.cells.end(), [](const auto& cell) {
+        return cell.label == BrepInspectionCell::Label::Inside && cell.thinCell &&
+            cell.thinCell->status == BrepThinCellEvidence::Status::SeparateSurfaces;
+    }), "Opposite, separately supported faces protect the thin material cell");
+    compareVolume(protectedWall, 20 * 16 * .18, 1e-6);
 }
 } // namespace
 
@@ -236,6 +319,11 @@ int main() {
         verifyInspection();
         const auto rectangular = run(block(-1, false));
         require(!rectangular.inspection, "Inspection is opt-in");
+        require(!rectangular.attempts.empty() && rectangular.attempts.front()->cuttingFaces.empty() &&
+            !rectangular.attempts.front()->cells.empty() && rectangular.attempts.front()->cells.front().solid.IsNull(),
+            "Numeric diagnostics are available without retaining inspection shapes");
+        verifyCoverage(rectangular);
+        verifyThinCells();
         compareVolume(rectangular, 2560, 1e-6);
         std::stringstream native;
         BRepTools::Write(rectangular.solid, native);

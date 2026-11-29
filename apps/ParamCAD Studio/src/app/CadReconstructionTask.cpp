@@ -25,6 +25,7 @@
 #include <iterator>
 #include <mutex>
 #include <string>
+#include <type_traits>
 #include <utility>
 
 namespace {
@@ -232,16 +233,138 @@ void runCadWork(const CadWork& input, CadReconstructionResult& result,
 }
 } // namespace
 
-QJsonObject closedBrepReport(const reconstruction::ClosedBrepResult& result)
+namespace {
+template<class Value>
+QJsonValue optionalNumber(const std::optional<Value>& value)
+{
+    if (!value) return QJsonValue::Null;
+    if constexpr (std::is_integral_v<Value>) return qint64(*value);
+    else return *value;
+}
+
+template<class Value>
+QJsonValue optionalPair(const std::optional<std::array<Value, 2>>& value)
+{
+    if (!value) return QJsonValue::Null;
+    return QJsonArray{qint64((*value)[0]), qint64((*value)[1])};
+}
+
+QJsonObject thinCellReport(const reconstruction::BrepThinCellEvidence& evidence)
+{
+    constexpr std::array statuses{"uncertain", "separate_surfaces", "duplicate_planes"};
+    QJsonObject report{{"status", statuses[std::size_t(evidence.status)]},
+        {"characteristic_thickness_mm", evidence.characteristicThicknessMm},
+        {"threshold_mm", evidence.thresholdMm}, {"cutting_face_ids", optionalPair(evidence.cuttingFaces)},
+        {"preferred_cutting_face_id", optionalNumber(evidence.preferredCuttingFace)}};
+    if (evidence.planeGapMm) {
+        report["plane_gap_mm"] = *evidence.planeGapMm;
+        report["combined_fit_residual_mm"] = optionalNumber(evidence.combinedFitResidualMm);
+        if (evidence.combinedFitResidualMm && *evidence.combinedFitResidualMm > 1e-9)
+            report["gap_to_fit_residual_ratio"] = *evidence.planeGapMm / *evidence.combinedFitResidualMm;
+        report["shared_observation_fraction"] = evidence.sharedObservationFraction;
+        report["exclusive_observation_fractions"] = QJsonArray{
+            evidence.exclusiveObservationFractions[0], evidence.exclusiveObservationFractions[1]};
+    }
+    return report;
+}
+
+QJsonObject closureAttemptReport(const reconstruction::BrepInspectionAttempt& attempt)
+{
+    constexpr std::array stages{"cutting_faces", "partitioned", "classified", "merged", "finished", "validated"};
+    constexpr std::array labels{"unclassified", "inside", "outside", "exterior_anchor"};
+    constexpr std::array kinds{"plane", "cylinder", "cone", "sphere", "torus", "freeform"};
+    QJsonArray warnings, cutters, cells, faces, tangentAdjustments;
+    for (const auto& warning : attempt.warnings)
+        warnings.append(QJsonObject{{"operation", QString::fromStdString(warning.operation)},
+                                    {"message", QString::fromStdString(warning.message).trimmed()}});
+    for (const auto& face : attempt.cuttingFaceEvidence)
+        cutters.append(QJsonObject{{"id", qint64(cutters.size() + 1)}, {"kind", kinds[std::size_t(face.kind)]},
+            {"patch_id", optionalNumber(face.patchId)}, {"solid_face_count", qint64(face.solidFaceCount)},
+            {"merged_patch_id", optionalNumber(face.mergedPatchId)},
+            {"shared_face_count", qint64(face.sharedFaceCount)}});
+    qint64 thinCount = 0;
+    for (const auto& cell : attempt.cells) {
+        QJsonObject row{{"id", qint64(cells.size() + 1)}, {"label", labels[std::size_t(cell.label)]},
+            {"volume_mm3", cell.volumeMm3}, {"observed_wall_crossings", optionalNumber(cell.observedWallCrossings)},
+            {"interior_sample_count", qint64(cell.interiorSampleCount)},
+            {"normal_vote_sample_count", qint64(cell.normalVoteSampleCount)},
+            {"normal_vote", optionalNumber(cell.normalVote)}, {"inside_evidence", optionalNumber(cell.insideEvidence)}};
+        if (cell.thinCell) {
+            row["thin_cell"] = thinCellReport(*cell.thinCell);
+            ++thinCount;
+        }
+        cells.append(row);
+    }
+    for (const auto& face : attempt.sharedFaces) {
+        QJsonArray sources;
+        for (const auto id : face.cuttingFaces) sources.append(qint64(id));
+        faces.append(QJsonObject{{"id", qint64(faces.size() + 1)}, {"first_cell", qint64(face.firstCell)},
+            {"second_cell", qint64(face.secondCell)}, {"cutting_face_ids", sources}, {"area_mm2", face.areaMm2},
+            {"support_fraction", optionalNumber(face.support)}, {"observed_wall", face.observedWall}});
+    }
+    for (const auto& adjustment : attempt.tangentAdjustments)
+        tangentAdjustments.append(QJsonObject{{"cutting_face_id", qint64(adjustment.cuttingFace)},
+            {"reference_cutting_face_id", qint64(adjustment.referenceCuttingFace)},
+            {"radius_increase_mm", adjustment.radiusIncreaseMm}});
+    return {{"number", qint64(attempt.number)}, {"stage", stages[std::size_t(attempt.stage)]},
+        {"fuzzy_tolerance_mm", attempt.fuzzyToleranceMm}, {"error", QString::fromStdString(attempt.error)},
+        {"fuzzy_limit_mm", attempt.fuzzyLimitMm}, {"wall_limit_patch_ids", optionalPair(attempt.wallLimitPatches)},
+        {"thin_cell_count", thinCount}, {"repair_of_attempt", optionalNumber(attempt.repairOfAttempt)},
+        {"repaired_cutting_face_ids", optionalPair(attempt.repairedCuttingFaces)},
+        {"tangent_adjustments", tangentAdjustments},
+        {"warnings", warnings}, {"hole_tool_count", qint64(attempt.holeToolCount)},
+        {"exterior_anchor_count", qint64(attempt.exteriorAnchorCount)},
+        {"cell_component_count", qint64(attempt.cellComponentCount)},
+        {"inside_component_count", qint64(attempt.insideComponentCount)},
+        {"unowned_face_count", qint64(attempt.unownedFaceCount)},
+        {"single_owner_face_count", qint64(attempt.singleOwnerFaceCount)},
+        {"multi_owner_face_count", qint64(attempt.multiOwnerFaceCount)},
+        {"cutting_faces", cutters}, {"cells", cells}, {"shared_faces", faces}};
+}
+
+QJsonObject surfaceCoverageReport(const reconstruction::BrepSurfaceCoverage& coverage, bool includeDetails)
+{
+    QJsonObject report{{"search_radius_mm", coverage.searchRadiusMm},
+        {"normal_offset_tolerance_mm", coverage.normalOffsetToleranceMm}, {"surface_area_mm2", coverage.surfaceAreaMm2},
+        {"covered_area_mm2", coverage.coveredAreaMm2}, {"uncovered_area_mm2", coverage.uncoveredAreaMm2},
+        {"unmeasured_area_mm2", coverage.unmeasuredAreaMm2},
+        {"covered_area_fraction", coverage.surfaceAreaMm2 > 0
+            ? QJsonValue(coverage.coveredAreaMm2 / coverage.surfaceAreaMm2) : QJsonValue(QJsonValue::Null)}};
+    if (includeDetails) {
+        QJsonArray faces;
+        for (const auto& face : coverage.faces) {
+            const auto fraction = face.sampleCount
+                ? std::optional<double>(double(face.coveredSampleCount) / face.sampleCount) : std::nullopt;
+            faces.append(QJsonObject{{"id", qint64(faces.size() + 1)}, {"area_mm2", face.areaMm2},
+                {"sample_count", qint64(face.sampleCount)}, {"covered_sample_count", qint64(face.coveredSampleCount)},
+                {"covered_fraction", optionalNumber(fraction)}});
+        }
+        report["faces"] = faces;
+    }
+    return report;
+}
+} // namespace
+
+QJsonObject closedBrepReport(const reconstruction::ClosedBrepResult& result, bool includeDetails)
 {
     const auto& q = result.quality;
     QJsonArray diagnostics;
     for (const auto& message : result.diagnostics) diagnostics.append(QString::fromStdString(message));
-    return {{"valid_topology", q.isValidTopology}, {"free_edge_count", q.freeEdgeCount},
+    QJsonObject report{{"valid_topology", q.isValidTopology}, {"free_edge_count", q.freeEdgeCount},
         {"volume_mm3", q.volumeMm3}, {"rms_error_mm", q.rmsErrorMm}, {"p95_error_mm", q.p95ErrorMm},
         {"scored_point_count", qint64(q.scoredPointCount)}, {"sub_solid_count", qint64(q.subSolidCount)},
         {"inside_solid_count", qint64(q.insideSolidCount)}, {"regular_hole_tool_count", qint64(q.regularHoleToolCount)},
-        {"freeform_face_count", qint64(q.freeformFaceCount)}, {"diagnostics", diagnostics}};
+        {"freeform_face_count", qint64(q.freeformFaceCount)}, {"diagnostics", diagnostics},
+        {"preferred_attempt", result.preferredAttempt
+            ? QJsonValue(qint64(result.preferredAttempt)) : QJsonValue(QJsonValue::Null)},
+        {"surface_coverage", q.surfaceCoverage
+            ? QJsonValue(surfaceCoverageReport(*q.surfaceCoverage, includeDetails)) : QJsonValue(QJsonValue::Null)}};
+    if (includeDetails) {
+        QJsonArray attempts;
+        for (const auto& attempt : result.attempts) attempts.append(closureAttemptReport(*attempt));
+        report["attempts"] = attempts;
+    }
+    return report;
 }
 
 CadReconstructionTask::CadReconstructionTask(QObject* parent)

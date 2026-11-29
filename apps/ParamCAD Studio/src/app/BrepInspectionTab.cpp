@@ -11,9 +11,11 @@
 #include <QComboBox>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QPlainTextEdit>
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QStandardItemModel>
+#include <QStringList>
 #include <QVBoxLayout>
 
 #include <vtkActor.h>
@@ -29,6 +31,7 @@
 
 namespace {
 using Label = reconstruction::BrepInspectionCell::Label;
+using Attempt = reconstruction::BrepInspectionAttempt;
 enum Layer { CuttingFaces, Cells, FinalSolid, HoleCuts };
 enum HoleStage { BeforeCuts, AfterCuts };
 
@@ -112,8 +115,10 @@ bool isOutside(Label label)
 BrepInspectionTab::BrepInspectionTab(QWidget* parent)
     : QWidget(parent),
       m_viewer(new VTKViewer(this, nullptr, false)),
+      m_attempt(new QComboBox(this)),
       m_layer(new QComboBox(this)),
       m_cell(new QComboBox(this)),
+      m_cutter(new QComboBox(this)),
       m_holeStage(new QComboBox(this)),
       m_showOutside(new QCheckBox(tr("显示外部 Cell"), this)),
       m_showPoints(new QCheckBox(tr("工作点云"), this)),
@@ -122,18 +127,22 @@ BrepInspectionTab::BrepInspectionTab(QWidget* parent)
       m_clipValue(new QLabel(this)),
       m_summary(new QLabel(this)),
       m_details(new QLabel(this)),
+      m_evidence(new QPlainTextEdit(this)),
       m_clip(vtkSmartPointer<vtkPlane>::New())
 {
     setObjectName(QStringLiteral("brepInspectionTab"));
     m_viewer->setDatumPlanesVisible(false);
+    m_attempt->setObjectName(QStringLiteral("brepInspectionAttempt"));
     m_layer->setObjectName(QStringLiteral("brepInspectionLayer"));
     m_cell->setObjectName(QStringLiteral("brepInspectionCell"));
+    m_cutter->setObjectName(QStringLiteral("brepInspectionCutter"));
     m_holeStage->setObjectName(QStringLiteral("brepInspectionHoleStage"));
     m_showOutside->setObjectName(QStringLiteral("brepInspectionShowOutside"));
     m_clipAxis->setObjectName(QStringLiteral("brepInspectionClipAxis"));
     m_clipPosition->setObjectName(QStringLiteral("brepInspectionClipPosition"));
     m_summary->setObjectName(QStringLiteral("brepInspectionSummary"));
     m_details->setObjectName(QStringLiteral("brepInspectionDetails"));
+    m_evidence->setObjectName(QStringLiteral("brepInspectionEvidence"));
     m_layer->addItems({tr("切分面"), tr("Cell 内外"), tr("最终实体"), tr("孔切除")});
     m_holeStage->addItems({tr("切孔前与刀具"), tr("切孔后")});
     m_holeStage->hide();
@@ -143,20 +152,27 @@ BrepInspectionTab::BrepInspectionTab(QWidget* parent)
     m_clipPosition->setEnabled(false);
     m_clipPosition->setAccessibleName(tr("剖切位置"));
     m_layer->setAccessibleName(tr("检查阶段"));
+    m_attempt->setAccessibleName(tr("切分尝试"));
     m_cell->setAccessibleName(tr("选中的 Cell"));
+    m_cutter->setAccessibleName(tr("选中的切分面"));
     m_holeStage->setAccessibleName(tr("孔切除阶段"));
     m_clipAxis->setAccessibleName(tr("剖切轴"));
     m_summary->setTextFormat(Qt::PlainText);
     m_details->setTextFormat(Qt::PlainText);
     m_summary->setWordWrap(true);
     m_details->setWordWrap(true);
+    m_evidence->setAccessibleName(tr("重建证据"));
+    m_evidence->setReadOnly(true);
+    m_evidence->setMaximumHeight(110);
 
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(6, 6, 6, 6);
     layout->addWidget(m_summary);
     auto* controls = new QHBoxLayout;
+    controls->addWidget(m_attempt);
     controls->addWidget(m_layer);
     controls->addWidget(m_cell);
+    controls->addWidget(m_cutter);
     controls->addWidget(m_holeStage);
     controls->addWidget(m_showOutside);
     controls->addWidget(m_showPoints);
@@ -166,10 +182,16 @@ BrepInspectionTab::BrepInspectionTab(QWidget* parent)
     controls->addWidget(m_clipValue);
     layout->addLayout(controls);
     layout->addWidget(m_details);
+    layout->addWidget(m_evidence);
     layout->addWidget(m_viewer, 1);
 
     connect(m_layer, &QComboBox::currentIndexChanged, this, &BrepInspectionTab::updateDisplay);
+    connect(m_attempt, &QComboBox::currentIndexChanged, this, [this] { updateAttempt(false); });
     connect(m_cell, &QComboBox::currentIndexChanged, this, &BrepInspectionTab::updateDisplay);
+    connect(m_cutter, &QComboBox::currentIndexChanged, this, [this] {
+        m_cuttingActor = nullptr;
+        updateDisplay();
+    });
     connect(m_holeStage, &QComboBox::currentIndexChanged, this, &BrepInspectionTab::updateDisplay);
     connect(m_showOutside, &QCheckBox::toggled, this, &BrepInspectionTab::updateDisplay);
     connect(m_showPoints, &QCheckBox::toggled, this, &BrepInspectionTab::updateDisplay);
@@ -200,48 +222,74 @@ void BrepInspectionTab::setResult(const reconstruction::ClosedBrepResult& result
                                   const QString& error)
 {
     m_inspection = result.inspection;
+    m_attempts = result.attempts;
+    m_coverage = result.quality.surfaceCoverage;
+    m_preferredAttempt = result.preferredAttempt;
     m_finalSolid = result.solid;
-    m_cuttingActor = nullptr;
     m_finalActor = nullptr;
-    m_beforeHolesActor = nullptr;
-    m_holeToolsActor = nullptr;
     m_pointsActor = nullptr;
-    m_cells.clear();
     m_visible.clear();
     m_viewer->setInspectionActors({});
-    const auto& attempt = m_inspection->attempt;
-    m_cells.resize(attempt.cells.size());
+    const QSignalBlocker attemptSignals(m_attempt), clipSignals(m_clipAxis);
+    m_attempt->clear();
+    for (const auto& attempt : m_attempts)
+        m_attempt->addItem((attempt->repairOfAttempt ? tr("局部重切 %1 · %2 mm") : tr("尝试 %1 · %2 mm"))
+            .arg(attempt->number).arg(attempt->fuzzyToleranceMm, 0, 'g', 5));
+    m_attempt->setCurrentIndex(static_cast<int>(m_preferredAttempt) - 1);
+    m_attempt->setEnabled(m_attempts.size() > 1);
+    m_clipAxis->setCurrentIndex(0);
+    m_summary->setText(error.isEmpty() ? fileName : fileName + QStringLiteral("\n") + error.trimmed());
+    m_framePending = true;
+    updateAttempt(true);
+    if (isVisible()) frameResult();
+}
 
-    const QSignalBlocker layerSignals(m_layer), cellSignals(m_cell), holeStageSignals(m_holeStage), clipSignals(m_clipAxis),
-        outsideSignals(m_showOutside);
+const Attempt& BrepInspectionTab::activeAttempt() const
+{
+    static const Attempt empty;
+    const int index = m_attempt->currentIndex();
+    return index >= 0 ? *m_attempts.at(index) : empty;
+}
+
+void BrepInspectionTab::updateAttempt(bool preferFinal)
+{
+    const auto& attempt = activeAttempt();
+    const bool finalAvailable = !m_finalSolid.IsNull() && attempt.number == m_preferredAttempt;
+    m_cuttingActor = nullptr;
+    m_beforeHolesActor = nullptr;
+    m_holeToolsActor = nullptr;
+    m_cells.assign(attempt.cells.size(), {});
+    const QSignalBlocker layerSignals(m_layer), cellSignals(m_cell), cutterSignals(m_cutter),
+        holeStageSignals(m_holeStage), outsideSignals(m_showOutside);
     auto* layers = qobject_cast<QStandardItemModel*>(m_layer->model());
     layers->item(CuttingFaces)->setEnabled(!attempt.cuttingFaces.empty());
     layers->item(Cells)->setEnabled(!attempt.cells.empty());
-    layers->item(FinalSolid)->setEnabled(!m_finalSolid.IsNull());
+    layers->item(FinalSolid)->setEnabled(finalAvailable);
     layers->item(HoleCuts)->setEnabled(!attempt.holeTools.empty());
     auto* holeStages = qobject_cast<QStandardItemModel*>(m_holeStage->model());
-    holeStages->item(AfterCuts)->setEnabled(!m_finalSolid.IsNull());
+    holeStages->item(AfterCuts)->setEnabled(finalAvailable);
     m_holeStage->setCurrentIndex(BeforeCuts);
     m_cell->clear();
     m_cell->addItem(tr("全部 Cell"));
-    for (std::size_t i = 0; i < attempt.cells.size(); ++i)
-        m_cell->addItem(tr("Cell %1 · %2").arg(i + 1).arg(cellLabel(attempt.cells[i].label)));
-    if (!m_finalSolid.IsNull()) m_layer->setCurrentIndex(FinalSolid);
-    else if (!attempt.cells.empty()) m_layer->setCurrentIndex(Cells);
-    else if (!attempt.cuttingFaces.empty() || attempt.holeTools.empty()) m_layer->setCurrentIndex(CuttingFaces);
-    else m_layer->setCurrentIndex(HoleCuts);
-    m_clipAxis->setCurrentIndex(0);
+    for (std::size_t i = 0; i < attempt.cells.size(); ++i) {
+        const auto& cell = attempt.cells[i];
+        auto label = tr("Cell %1 · %2").arg(i + 1).arg(cellLabel(cell.label));
+        if (cell.thinCell) label += tr(" · 薄 Cell");
+        m_cell->addItem(label);
+    }
+    m_cutter->clear();
+    m_cutter->addItem(tr("全部切分面"));
+    for (std::size_t i = 0; i < attempt.cuttingFaces.size(); ++i)
+        m_cutter->addItem(tr("切分面 %1").arg(i + 1));
+    if (preferFinal || !layers->item(m_layer->currentIndex())->isEnabled()) {
+        if (finalAvailable && preferFinal) m_layer->setCurrentIndex(FinalSolid);
+        else if (!attempt.cells.empty()) m_layer->setCurrentIndex(Cells);
+        else if (!attempt.cuttingFaces.empty() || attempt.holeTools.empty()) m_layer->setCurrentIndex(CuttingFaces);
+        else m_layer->setCurrentIndex(HoleCuts);
+    }
     m_showOutside->setChecked(std::none_of(attempt.cells.begin(), attempt.cells.end(),
         [](const auto& cell) { return !isOutside(cell.label); }));
-    auto summary = fileName;
-    if (attempt.number)
-        summary += tr(" · 第 %1 次切分 · 容差 %2 mm").arg(attempt.number).arg(attempt.fuzzyToleranceMm, 0, 'g', 5);
-    if (!attempt.error.empty()) summary += QStringLiteral("\n") + QString::fromStdString(attempt.error).trimmed();
-    if (!error.isEmpty() && error.trimmed() != QString::fromStdString(attempt.error).trimmed())
-        summary += QStringLiteral("\n") + error.trimmed();
-    m_summary->setText(summary);
-    m_framePending = true;
-    if (isVisible()) frameResult();
+    if (!m_framePending) updateDisplay();
 }
 
 void BrepInspectionTab::frameResult()
@@ -254,26 +302,52 @@ void BrepInspectionTab::frameResult()
 void BrepInspectionTab::updateDisplay()
 {
     if (!m_inspection) return;
-    const auto& attempt = m_inspection->attempt;
+    const auto& attempt = activeAttempt();
     const auto& bounds = m_inspection->boundsMm;
     const auto span = std::max({bounds[1] - bounds[0], bounds[3] - bounds[2], bounds[5] - bounds[4]});
     const auto deflection = std::max(1e-5, span * .001);
     const auto layer = m_layer->currentIndex();
     const int cellIndex = m_cell->currentIndex() - 1;
+    const int cutterIndex = m_cutter->currentIndex() - 1;
     const bool showHoleCuts = layer == HoleCuts;
     const bool showAfterCuts = showHoleCuts && m_holeStage->currentIndex() == AfterCuts;
-    m_cell->setVisible(!showHoleCuts);
-    m_showOutside->setVisible(!showHoleCuts);
+    m_cell->setVisible(layer == Cells);
+    m_showOutside->setVisible(layer == Cells);
+    m_cutter->setVisible(layer == CuttingFaces);
     m_holeStage->setVisible(showHoleCuts);
     m_cell->setEnabled(layer == Cells);
     m_showOutside->setEnabled(layer == Cells && cellIndex < 0);
+    QStringList evidence;
+    if (!attempt.error.empty()) evidence.append(QString::fromStdString(attempt.error).trimmed());
+    if (attempt.number) {
+        const QStringList stages{tr("切分面准备完成"), tr("空间划分完成"), tr("Cell 分类完成"),
+            tr("内部 Cell 合并完成"), tr("最终表面构建完成"), tr("质检通过")};
+        evidence.append(stages.at(static_cast<int>(attempt.stage)));
+        evidence.append(tr("外部锚点 %1 · Cell 连通分量 %2 · 内部连通分量 %3 · 共享面 %4")
+            .arg(attempt.exteriorAnchorCount).arg(attempt.cellComponentCount).arg(attempt.insideComponentCount)
+            .arg(attempt.sharedFaces.size()));
+        if (attempt.wallLimitPatches)
+            evidence.append(tr("布尔容差上限 %1 mm · 限制面片 %2、%3")
+                .arg(attempt.fuzzyLimitMm, 0, 'g', 6)
+                .arg((*attempt.wallLimitPatches)[0]).arg((*attempt.wallLimitPatches)[1]));
+        if (attempt.repairOfAttempt && attempt.repairedCuttingFaces)
+            evidence.append(tr("来自尝试 %1 · 合并切分面 %2、%3")
+                .arg(*attempt.repairOfAttempt)
+                .arg((*attempt.repairedCuttingFaces)[0]).arg((*attempt.repairedCuttingFaces)[1]));
+        for (const auto& adjustment : attempt.tangentAdjustments)
+            evidence.append(tr("内切校正 · 切分面 %1 以切分面 %2 为参考 · 半径增加 %3 mm")
+                .arg(adjustment.cuttingFace).arg(adjustment.referenceCuttingFace)
+                .arg(adjustment.radiusIncreaseMm, 0, 'g', 6));
+    }
     m_visible.clear();
     if (layer == CuttingFaces && !attempt.cuttingFaces.empty()) {
         if (!m_cuttingActor) {
             BRep_Builder builder;
             TopoDS_Compound faces;
             builder.MakeCompound(faces);
-            for (const auto& face : attempt.cuttingFaces) builder.Add(faces, face);
+            for (std::size_t i = 0; i < attempt.cuttingFaces.size(); ++i)
+                if (cutterIndex < 0 || i == static_cast<std::size_t>(cutterIndex))
+                    builder.Add(faces, attempt.cuttingFaces[i]);
             m_cuttingActor = shapeActor(faces, deflection);
             m_cuttingActor->GetProperty()->SetColor(.32, .72, .78);
             m_cuttingActor->GetProperty()->SetOpacity(.38);
@@ -282,6 +356,16 @@ void BrepInspectionTab::updateDisplay()
         }
         m_visible.push_back(m_cuttingActor);
         m_details->setText(tr("%1 张切分面").arg(attempt.cuttingFaces.size()));
+        const QStringList kinds{tr("平面"), tr("圆柱"), tr("圆锥"), tr("球面"), tr("环面"), tr("自由曲面")};
+        for (std::size_t i = 0; i < attempt.cuttingFaceEvidence.size(); ++i) {
+            if (cutterIndex >= 0 && i != static_cast<std::size_t>(cutterIndex)) continue;
+            const auto& face = attempt.cuttingFaceEvidence[i];
+            evidence.append(tr("切分面 %1 · %2 · 面片 %3 · 实体面 %4 · 共享面 %5").arg(i + 1)
+                .arg(kinds.at(static_cast<int>(face.kind)))
+                .arg(face.patchId ? QString::number(*face.patchId) : QStringLiteral("—"))
+                .arg(face.solidFaceCount).arg(face.sharedFaceCount));
+            if (face.mergedPatchId) evidence.append(tr("合并来源面片 %1").arg(*face.mergedPatchId));
+        }
     } else if (layer == Cells) {
         std::size_t inside = 0, outside = 0, anchors = 0, unknown = 0;
         for (std::size_t i = 0; i < attempt.cells.size(); ++i) {
@@ -302,9 +386,47 @@ void BrepInspectionTab::updateDisplay()
             const auto& selected = attempt.cells[static_cast<std::size_t>(cellIndex)];
             m_details->setText(tr("Cell %1 · %2 · %3 mm³").arg(cellIndex + 1)
                 .arg(cellLabel(selected.label)).arg(selected.volumeMm3, 0, 'g', 7));
+            const auto number = [](const std::optional<double>& value) {
+                return value ? QString::number(*value, 'g', 5) : QStringLiteral("—");
+            };
+            evidence.append(tr("穿墙数 %1 · 法向票 %2（%3/%4 个采样）· 内部证据 %5")
+                .arg(selected.observedWallCrossings ? QString::number(*selected.observedWallCrossings)
+                                                    : QStringLiteral("—"))
+                .arg(number(selected.normalVote)).arg(selected.normalVoteSampleCount)
+                .arg(selected.interiorSampleCount).arg(number(selected.insideEvidence)));
+            if (selected.thinCell) {
+                const auto& thin = *selected.thinCell;
+                const QStringList statuses{tr("证据不足"), tr("两侧有独立支撑"), tr("疑似重复拟合平面")};
+                evidence.append(tr("薄 Cell · 特征厚度 %1 mm · 阈值 %2 mm · %3")
+                    .arg(thin.characteristicThicknessMm, 0, 'g', 6).arg(thin.thresholdMm, 0, 'g', 6)
+                    .arg(statuses.at(static_cast<int>(thin.status))));
+                if (thin.cuttingFaces)
+                    evidence.append(tr("切分面 %1、%2 · 间隔 %3 mm · 合计拟合残差 %4 mm")
+                        .arg((*thin.cuttingFaces)[0]).arg((*thin.cuttingFaces)[1])
+                        .arg(number(thin.planeGapMm)).arg(number(thin.combinedFitResidualMm)));
+                if (thin.cuttingFaces)
+                    evidence.append(tr("共享观测 %1% · 两侧独占观测 %2%、%3%")
+                        .arg(100 * thin.sharedObservationFraction, 0, 'f', 1)
+                        .arg(100 * thin.exclusiveObservationFractions[0], 0, 'f', 1)
+                        .arg(100 * thin.exclusiveObservationFractions[1], 0, 'f', 1));
+            }
+            const auto id = static_cast<std::size_t>(cellIndex + 1);
+            for (std::size_t i = 0; i < attempt.sharedFaces.size(); ++i) {
+                const auto& face = attempt.sharedFaces[i];
+                if (face.firstCell != id && face.secondCell != id) continue;
+                QStringList cutters;
+                for (const auto cutter : face.cuttingFaces) cutters.append(QString::number(cutter));
+                evidence.append(tr("共享面 %1 · 相邻 Cell %2 · %3 mm² · 支撑率 %4 · 来源切分面 %5")
+                    .arg(i + 1).arg(face.firstCell == id ? face.secondCell : face.firstCell)
+                    .arg(face.areaMm2, 0, 'g', 5).arg(number(face.support))
+                    .arg(cutters.isEmpty() ? QStringLiteral("—") : cutters.join(QStringLiteral(", "))));
+            }
         } else {
             m_details->setText(tr("蓝色内部 %1 · 灰色外部 %2 · 橙色包围盒判外 %3 · 黄色未分类 %4")
                 .arg(inside).arg(outside).arg(anchors).arg(unknown));
+            const auto thin = std::count_if(attempt.cells.begin(), attempt.cells.end(),
+                [](const auto& cell) { return cell.thinCell.has_value(); });
+            if (thin) evidence.append(tr("薄 Cell %1 个").arg(thin));
         }
         if (!attempt.holeTools.empty()) {
             m_details->setText(m_details->text() + QStringLiteral("\n") +
@@ -319,6 +441,19 @@ void BrepInspectionTab::updateDisplay()
         m_details->setText(attempt.holeTools.empty()
             ? tr("通过质检的闭合实体")
             : tr("通过质检的闭合实体 · 已应用 %1 个孔刀具").arg(attempt.holeTools.size()));
+        if (m_coverage && m_coverage->surfaceAreaMm2 > 0) {
+            const auto& coverage = *m_coverage;
+            evidence.append(tr("表面覆盖率 %1% · 有支撑 %2 mm² · 无支撑 %3 mm² · 未测量 %4 mm²")
+                .arg(100 * coverage.coveredAreaMm2 / coverage.surfaceAreaMm2, 0, 'f', 1)
+                .arg(coverage.coveredAreaMm2, 0, 'g', 6).arg(coverage.uncoveredAreaMm2, 0, 'g', 6)
+                .arg(coverage.unmeasuredAreaMm2, 0, 'g', 6));
+            for (std::size_t i = 0; i < coverage.faces.size(); ++i) {
+                const auto& face = coverage.faces[i];
+                evidence.append(tr("实体面 %1 · %2 mm² · 观测支撑 %3").arg(i + 1).arg(face.areaMm2, 0, 'g', 6)
+                    .arg(face.sampleCount ? QString::number(100. * face.coveredSampleCount / face.sampleCount, 'f', 1)
+                        + QStringLiteral("%") : QStringLiteral("—")));
+            }
+        }
     } else if (showHoleCuts && !attempt.holeTools.empty()) {
         if (!attempt.solidBeforeHoleCuts.IsNull()) {
             if (!m_beforeHolesActor) {
@@ -343,6 +478,11 @@ void BrepInspectionTab::updateDisplay()
     } else {
         m_details->setText(tr("本次重建没有生成切分面"));
     }
+    for (const auto& warning : attempt.warnings)
+        evidence.append(tr("OCCT 告警 · %1\n%2").arg(QString::fromStdString(warning.operation),
+            QString::fromStdString(warning.message).trimmed()));
+    m_evidence->setPlainText(evidence.join(QLatin1Char('\n')));
+    m_evidence->setVisible(!evidence.isEmpty());
     if (m_showPoints->isChecked()) {
         if (!m_pointsActor) m_pointsActor = observationActor(m_inspection->observationsMm);
         m_visible.push_back(m_pointsActor);

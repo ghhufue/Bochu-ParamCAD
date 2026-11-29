@@ -333,7 +333,9 @@ CuttingGeometry makeCuttingGeometry(const PointStore& points, const SurfaceAnaly
                 shape = BRepPrimAPI_MakeTorus(gp_Ax2(point(torus->torus.center), direction(torus->torus.axisDirection)),
                     torus->torus.majorRadius, torus->torus.minorRadius).Shape();
             for (TopExp_Explorer face(shape, TopAbs_FACE); face.More(); face.Next())
-                output.faces.push_back(TopoDS::Face(face.Current()));
+                output.faces.push_back({TopoDS::Face(face.Current()),
+                    std::holds_alternative<SphereEvidence>(surface) ? BrepCuttingFace::Kind::Sphere :
+                        BrepCuttingFace::Kind::Torus, patch.id});
             continue;
         } else continue;
         std::size_t signedCount = 0;
@@ -387,14 +389,15 @@ CuttingGeometry makeCuttingGeometry(const PointStore& points, const SurfaceAnaly
             }
         }
         const auto face = revolutionFace(wall, x, spacing, tolerance);
-        if (!face.IsNull()) output.faces.push_back(face);
+        if (!face.IsNull()) output.faces.push_back({face,
+            wall.angle > 0 ? BrepCuttingFace::Kind::Cone : BrepCuttingFace::Kind::Cylinder, wall.patch->id});
     }
     for (const auto* patch : planes) {
         if (delayedCaps.count(patch->id)) continue;
         const auto& evidence = std::get<PlaneEvidence>(analysis.surfaces[patch->surfaceId - 1]);
         const auto face = planeFace(evidence, *patch, adjacent[patch->id], samples,
                                     options.planeMarginFraction, spacing, tolerance);
-        if (!face.IsNull()) output.faces.push_back(face);
+        if (!face.IsNull()) output.faces.push_back({face, BrepCuttingFace::Kind::Plane, patch->id});
     }
     auto freeform = fitFreeformFaces(points, analysis, samples, tree, spacing, tolerance,
                                     options.freeformExtendFraction, result.diagnostics, cancelled);
@@ -402,7 +405,8 @@ CuttingGeometry makeCuttingGeometry(const PointStore& points, const SurfaceAnaly
     result.diagnostics.push_back("Cutting geometry: " + std::to_string(planes.size() - delayedCaps.size()) +
         " planar patches, " + std::to_string(walls.size() - output.holeTools.size()) +
         " cylinder or cone patches, " + std::to_string(output.holeTools.size()) + " deferred hole tools");
-    output.faces.insert(output.faces.end(), freeform.begin(), freeform.end());
+    for (auto& face : freeform)
+        output.faces.push_back({std::move(face), BrepCuttingFace::Kind::Freeform, std::nullopt});
     return output;
 }
 
