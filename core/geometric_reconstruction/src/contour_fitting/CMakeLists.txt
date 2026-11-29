@@ -17,6 +17,8 @@ target_link_libraries(contour_fitting PRIVATE CGAL::CGAL)
 if(PROJECT_IS_TOP_LEVEL)
     add_executable(fit_contour src/main.cpp)
     target_link_libraries(fit_contour PRIVATE ContourFitting::ContourFitting)
+    file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/fit_contour-$<CONFIG>.path"
+        CONTENT "$<TARGET_FILE:fit_contour>\n")
 
     include(CTest)
     if(BUILD_TESTING)

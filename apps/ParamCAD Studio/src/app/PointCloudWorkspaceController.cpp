@@ -282,8 +282,6 @@ void PointCloudWorkspaceController::connectUi()
     });
     connect(m_ui.relationsPanel, &PointCloudRelationsPanel::assignRequested, m_document,
             &PointCloudDocument::assignRegion);
-    connect(m_ui.relationsPanel, &PointCloudRelationsPanel::reconstructRequested,
-        this, &PointCloudWorkspaceController::reconstructCadWithoutProjection);
     connect(m_ui.relationsPanel, &PointCloudRelationsPanel::unassignRequested,
         m_document, &PointCloudDocument::unassignSelection);
     connect(m_ui.relationsPanel, &PointCloudRelationsPanel::saveRequested, this, [this] {
@@ -381,8 +379,6 @@ void PointCloudWorkspaceController::connectUi()
     connect(m_ui.relationsPanel, &PointCloudRelationsPanel::removeRelationRequested, m_document, &PointCloudDocument::removeRelation);
     connect(m_ui.relationsPanel, &PointCloudRelationsPanel::undoRequested,
         m_document, &PointCloudDocument::undo);
-    connect(m_ui.relationsPanel, &PointCloudRelationsPanel::detectRequested,
-            this, &PointCloudWorkspaceController::reconstructCadSurfaces);
     connect(m_ui.relationsPanel, &PointCloudRelationsPanel::cancelCadRequested,
             m_ui.cancelCadAction, &QAction::trigger);
     connect(m_ui.relationsPanel, &PointCloudRelationsPanel::refitRequested,this,[this](int id) {

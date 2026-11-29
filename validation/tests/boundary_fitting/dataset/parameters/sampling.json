@@ -1,0 +1,73 @@
+{
+  "parameters": [
+    {
+      "key": "case",
+      "label": "Cases",
+      "type": "multi_enum",
+      "default": "all",
+      "description": "Check one or more cases. All eight are selected by default.",
+      "options": [
+        {"value": "rectangle_dense", "label": "Dense rectangle"},
+        {"value": "rectangle_sparse", "label": "Sparse rectangle"},
+        {"value": "concave_slot", "label": "Concave slot"},
+        {"value": "plate_with_holes", "label": "Plate with holes"},
+        {"value": "rounded_plate", "label": "Rounded plate"},
+        {"value": "rotated_ellipse", "label": "Rotated ellipse"},
+        {"value": "multiple_regions", "label": "Multiple regions"},
+        {"value": "radius_too_small", "label": "Alpha radius too small"}
+      ]
+    },
+    {
+      "key": "density",
+      "label": "Point density",
+      "type": "double",
+      "default": 4,
+      "minimum": 0,
+      "step": 0.5,
+      "decimals": 4,
+      "suffix": " pts/mm²",
+      "specialValueText": "Case preset",
+      "description": "Uniform points per square millimetre. Use the minimum value (0) to restore each case's original sampling recipe."
+    },
+    {
+      "key": "sampling-seed",
+      "label": "Sampling seed",
+      "type": "int",
+      "default": -1,
+      "minimum": -1,
+      "specialValueText": "Case preset",
+      "description": "Set a seed to reproduce the same random interior points. The minimum value (-1) uses the case seed."
+    },
+    {
+      "key": "noise-sigma",
+      "label": "XY noise σ",
+      "type": "double",
+      "default": 0,
+      "minimum": 0,
+      "step": 0.01,
+      "decimals": 4,
+      "suffix": " mm",
+      "description": "Standard deviation of Gaussian position noise in X and Y. Zero generates clean points."
+    },
+    {
+      "key": "noise-seed",
+      "label": "Noise seed",
+      "type": "int",
+      "default": -1,
+      "minimum": -1,
+      "specialValueText": "Case preset",
+      "description": "Seed for the Gaussian perturbations. The minimum value (-1) uses the case noise seed, or the sampling seed if absent."
+    },
+    {
+      "key": "truth-step",
+      "label": "Reference contour step",
+      "type": "double",
+      "default": 0.06,
+      "minimum": 0.0001,
+      "step": 0.01,
+      "decimals": 4,
+      "suffix": " mm",
+      "description": "Spacing used to discretize the reference contour."
+    }
+  ]
+}

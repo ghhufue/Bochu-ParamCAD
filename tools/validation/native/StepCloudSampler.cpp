@@ -278,13 +278,23 @@ void compareObservedSplines(const QStringList& args, QJsonObject& report) { comp
 void compareObservedSurfaces(const QStringList& args, QJsonObject& report) { compareObservedFaces(args,report,false); }
 
 void sampleStepCloud(const QStringList& args,QJsonObject& report) {
-    check(args.size()==6 || args.size()==7,
-          "Usage: sample source.step report.json cloud.ply spacing_mm [--preserve-edges]");
+    check(args.size() >= 6, "Usage: sample source.step report.json cloud.ply spacing_mm [--preserve-edges] [--seed UINT32]");
     bool valid=false;const double spacing=args[5].toDouble(&valid);
     check(valid && std::isfinite(spacing) && spacing>0,"Sampling spacing must be positive");
-    const bool preserveEdges = args.size() == 7 && args[6] == "--preserve-edges";
-    check(args.size() == 6 || preserveEdges,
-          "The only supported optional sampling flag is --preserve-edges");
+    bool preserveEdges = false;
+    unsigned samplingSeed = 4500;
+    bool hasSeed = false;
+    for (qsizetype i = 6; i < args.size(); ++i) {
+        if (args[i] == "--preserve-edges" && !preserveEdges) {
+            preserveEdges = true;
+        } else if (args[i] == "--seed" && !hasSeed && i + 1 < args.size()) {
+            samplingSeed = args[++i].toUInt(&valid);
+            check(valid, "Sampling seed must be an unsigned 32-bit integer");
+            hasSeed = true;
+        } else {
+            throw std::runtime_error("Expected --preserve-edges or --seed UINT32");
+        }
+    }
     STEPControl_Reader reader;
     std::ifstream source(std::filesystem::path(args[2].toStdWString()),std::ios::binary);
     check(source.good() && reader.ReadStream("source.step",source)==IFSelect_RetDone,"Cannot read STEP");
@@ -297,7 +307,8 @@ void sampleStepCloud(const QStringList& args,QJsonObject& report) {
     std::vector<SampledPoint> cloud;
     QJsonArray faces,solids;int solidId=0,faceId=0;
     std::size_t edgePointCount = 0;
-    std::mt19937 random(4500);std::uniform_real_distribution<double> unit(0,1);
+    std::mt19937 random(samplingSeed);std::uniform_real_distribution<double> unit(0,1);
+    double surfaceArea = 0;
     std::size_t minimumSamplesPerFace=std::numeric_limits<std::size_t>::max();
     std::size_t maximumSamplesPerFace=0;
     for(TopExp_Explorer si(shape,TopAbs_SOLID);si.More();si.Next()) {
@@ -315,6 +326,7 @@ void sampleStepCloud(const QStringList& args,QJsonObject& report) {
                 total+=gp_Vec(p,q).Crossed(gp_Vec(p,r)).Magnitude()*0.5;areas.push_back(total);
             }
             check(total>0,"Degenerate source face");
+            surfaceArea += total;
             // Keep the requested area density on every face. Reject impractical
             // requests explicitly rather than silently reducing large-face density.
             const double requestedCount=std::ceil(total/(spacing*spacing));
@@ -348,6 +360,7 @@ void sampleStepCloud(const QStringList& args,QJsonObject& report) {
                 {"first_point_id",double(begin+1)},{"point_count",double(cloud.size()-begin)},
                 {"interior_point_count",double(interiorPointCount)},
                 {"edge_point_count",double(faceEdgePointCount)},{"area_mm2",total},
+                {"effective_density_points_per_mm2",double(count)/total},
                 {"effective_spacing_mm",std::sqrt(total/count)},{"outside_trim_rejected",double(rejected)}});
         }
         solids.append(QJsonObject{{"id",solidId},{"first_face_id",firstFace},{"face_count",faceId-firstFace+1},
@@ -361,13 +374,24 @@ void sampleStepCloud(const QStringList& args,QJsonObject& report) {
         <<p.normal.X()<<' '<<p.normal.Y()<<' '<<p.normal.Z()<<'\n';
     ply.close();check(ply.good(),"Cannot finish PLY");
     const QFileInfo path(args[4]);
-    save(path.dir().filePath(path.completeBaseName()+".json"),QJsonObject{
-        {"unit","mm"},{"source","analytic_step_sampling"},{"spacing_mm",spacing},
-        {"edge_fidelity_enabled",preserveEdges},{"edge_point_count",double(edgePointCount)}});
+    const auto interiorPoints = cloud.size() - edgePointCount;
+    const double nominalDensity = 1 / (spacing * spacing);
+    const QJsonObject sampling{{"sampling_mode","uniform_area"},{"sampling_seed",double(samplingSeed)},
+        {"surface_area_mm2",surfaceArea},{"interior_point_count",double(interiorPoints)},
+        {"nominal_spacing_mm",spacing},{"nominal_density_points_per_mm2",nominalDensity},
+        {"effective_density_points_per_mm2",double(interiorPoints)/surfaceArea}};
+    auto metadata = sampling;
+    metadata["unit"] = "mm";
+    metadata["source"] = "analytic_step_sampling";
+    metadata["spacing_mm"] = spacing;
+    metadata["edge_fidelity_enabled"] = preserveEdges;
+    metadata["edge_point_count"] = double(edgePointCount);
+    save(path.dir().filePath(path.completeBaseName()+".json"),metadata);
     report["status"]="sampled";report["source_step"]=QFileInfo(args[2]).absoluteFilePath();
     report["unit"]="mm";report["spacing_mm"]=spacing;report["points"]=double(cloud.size());
     report["edge_fidelity_enabled"] = preserveEdges;
     report["edge_point_count"] = double(edgePointCount);
+    for (auto it = sampling.begin(); it != sampling.end(); ++it) report[it.key()] = it.value();
     report["solid_count"]=solidId;report["face_count"]=faceId;report["faces"]=faces;report["solids"]=solids;
     report["minimum_samples_per_face"]=double(minimumSamplesPerFace);
     report["maximum_samples_per_face"]=double(maximumSamplesPerFace);

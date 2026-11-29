@@ -47,6 +47,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -532,7 +533,7 @@ void testGuidedReconstruction(const QString& cloudPath)
     auto* task = window.findChild<CadReconstructionTask*>();
     auto* relations = window.findChild<PointCloudRelationsPanel*>();
     auto* assign = window.findChild<QAction*>("createPointCollectionAction");
-    auto* rebuild = window.findChild<QToolButton*>("rebuildCloudTemplatesButton");
+    auto* rebuild = window.findChild<QAction*>("cadWithoutProjectionAction");
     auto* status = window.findChild<QLabel*>("pointCloudRelationStatus");
     QString error;
     require(document->load(cloudPath, error), "load guided workflow fixture");
@@ -554,7 +555,7 @@ void testGuidedReconstruction(const QString& cloudPath)
     assign->trigger();
     require(created, "menu creates a manual collection through the template dialog");
     require(!task->isRunning() && model->features().empty(), "assigning a template waits for explicit CAD generation");
-    rebuild->click();
+    rebuild->trigger();
     waitForCad(window, true);
     const auto* region = document->selection().region(1);
     require(region && region->templateLocked && region->source == "manual" && !region->fitStale
@@ -567,7 +568,7 @@ void testGuidedReconstruction(const QString& cloudPath)
             "partial plane guides complete CAD and remaining points are analyzed");
     modeling::FeatureId authored = modeling::kInvalidFeatureId;
     require(model->addSketch({}, authored), "add independent authored history");
-    rebuild->click();
+    rebuild->trigger();
     waitForCad(window, true);
     require(model->features().size() == 2 && model->features()[0].id == authored
             && !model->features()[0].reconstructed && model->features()[1].reconstructed
@@ -576,7 +577,7 @@ void testGuidedReconstruction(const QString& cloudPath)
     const auto revision = model->revision();
     relations->editRegionRequested(1, "wrong sphere", "sphere");
     require(!task->isRunning() && model->revision() == revision, "editing a template does not start CAD generation");
-    rebuild->click();
+    rebuild->trigger();
     waitForCad(window);
     require(model->revision() == revision && status->text().contains("模板")
             && status->text().contains("失败"), "wrong template reports conflict without changing CAD");
@@ -584,7 +585,7 @@ void testGuidedReconstruction(const QString& cloudPath)
     relations->editRegionRequested(1, "obsolete sphere", "sphere");
     relations->editRegionRequested(1, "corrected plane", "plane");
     require(!task->isRunning() && model->revision() == revision, "rapid edits wait for a manual run");
-    rebuild->click();
+    rebuild->trigger();
     waitForCad(window, true);
     require(model->revision() > revision && model->features().size() == 2
             && document->selection().region(1)->geometry == "plane"
@@ -592,7 +593,7 @@ void testGuidedReconstruction(const QString& cloudPath)
             "explicit CAD generation uses latest template snapshot without duplicating generated features");
     // A complete cuboid can also be specified using a local observed face.
     relations->editRegionRequested(1, "cuboid patch", "cuboid");
-    rebuild->click();
+    rebuild->trigger();
     waitForCad(window, true);
     require(document->selection().region(1)->parameters.contains("size_x")
             && model->features().size() == 2, "cuboid template completes from whole-cloud observations");
@@ -603,7 +604,7 @@ void testGuidedReconstruction(const QString& cloudPath)
             && model->features().size() == 2,
             "one undo restores the prior template and fit without rebuilding CAD");
     relations->editRegionRequested(1, "cuboid patch", "cuboid");
-    rebuild->click();
+    rebuild->trigger();
     waitForCad(window, true);
 
     document->selectRegion(1);
@@ -631,7 +632,7 @@ void testGuidedReconstruction(const QString& cloudPath)
             "project round-trip preserves fitted cuboid, IDs, lock and generated feature provenance");
     model->adoptProject(std::move(restored->model));
     document->adoptProject(std::move(*restored->cloud));
-    rebuild->click(); waitForCad(window, true);
+    rebuild->trigger(); waitForCad(window, true);
     require(model->features().size() == 2 && std::abs(volume(model->bodyShape()) - 216) < 1e-5,
             "rebuilding a restored guided project replaces generated features without growth");
 
@@ -650,7 +651,7 @@ void testGuidedReconstruction(const QString& cloudPath)
             declined = true; box->button(QMessageBox::No)->click();
         }
     });
-    rebuild->click();
+    rebuild->trigger();
     require(declined && !task->isRunning() && model->revision() == beforeScale,
             "declining guided scale assumption preserves CAD and template");
     bool accepted = false;
@@ -659,7 +660,7 @@ void testGuidedReconstruction(const QString& cloudPath)
             accepted = true; box->button(QMessageBox::Yes)->click();
         }
     });
-    rebuild->click(); waitForCad(window, true);
+    rebuild->trigger(); waitForCad(window, true);
     require(accepted && model->revision() > beforeScale && model->features().size() == 2,
             "explicit guided scale confirmation completes whole reconstruction");
 }
@@ -694,6 +695,36 @@ void failedCadRetainsDetectedPlanes()
 }
 }
 
+void verifyExternalTriggerPage(MainWindow& window)
+{
+    auto* menu = window.findChild<QMenu*>("testsAndValidationMenu");
+    require(menu && menu->menuAction()->text() == QStringLiteral("Tests and Validation"),
+            "Tools exposes the validation submenu");
+    auto* action = window.findChild<QAction*>("sampleStepCloudsAction");
+    require(action && action->text() == QStringLiteral("Sample Point Clouds from STEP Models"),
+            "validation submenu exposes the external sampling trigger");
+    action->trigger();
+    QCoreApplication::processEvents();
+    auto* page = window.findChild<QWidget*>("externalTriggerPanel");
+    auto* script = window.findChild<QLineEdit*>("externalTriggerScript");
+    auto* directory = window.findChild<QLineEdit*>("externalTriggerParameterDirectory");
+    require(page && page->isVisible() && script && directory,
+            "external trigger page opens in the properties dock");
+
+    auto* buildDataset = window.findChild<QAction*>("buildBoundaryFittingDatasetAction");
+    require(buildDataset && menu->actions().contains(buildDataset)
+                && buildDataset->text() == QStringLiteral("Build Boundary Fitting Dataset"),
+            "validation submenu exposes the boundary dataset trigger");
+    buildDataset->trigger();
+    QCoreApplication::processEvents();
+    auto* boundaryPage = window.findChild<QWidget*>("boundaryFittingDatasetTriggerPanel");
+    require(boundaryPage && boundaryPage->isVisible() && !page->isVisible(),
+            "boundary dataset opens its own external trigger page");
+    action->trigger();
+    require(page->isVisible() && !boundaryPage->isVisible(),
+            "STEP sampling remains accessible after opening the boundary dataset page");
+}
+
 int main(int argc, char** argv)
 {
     QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
@@ -714,6 +745,7 @@ int main(int argc, char** argv)
         window.show();
         application.processEvents();
         verifyMainMenu(window);
+        verifyExternalTriggerPage(window);
 
         auto* viewer = window.findChild<VTKViewer*>();
         auto* model = window.findChild<ModelingController*>();
@@ -917,7 +949,7 @@ int main(int argc, char** argv)
         auto shutdownWindow = std::make_unique<MainWindow>();
         auto* shutdownViewer = shutdownWindow->findChild<VTKViewer*>();
         require(shutdownViewer->pointCloudDocument()->load(cloudPath, error), "load shutdown fixture");
-        shutdownWindow->findChild<PointCloudRelationsPanel*>()->detectRequested();
+        shutdownWindow->findChild<QAction*>("analyzeCadSurfacesAction")->trigger();
         shutdownWindow.reset();
         std::cout << "Workspace interaction tests passed.\n";
         return 0;

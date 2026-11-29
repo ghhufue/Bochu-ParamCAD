@@ -1,0 +1,83 @@
+{
+  "schema": "paramcad.point-cloud-boundary.cases",
+  "version": 1,
+  "unit": "mm",
+  "cases": [
+    {
+      "id": "rectangle_dense",
+      "max_truth_deviation": 1.8,
+      "description": "Uniform random interior cloud with dense coverage of a rectangular face.",
+      "sampling": {"count": 5000, "seed": 100},
+      "extraction": {"alpha_radius": 0},
+      "contours": [{"outer": {"type": "polygon", "vertices": [[0, 0], [48, 0], [48, 30], [0, 30]]}}]
+    },
+    {
+      "id": "rectangle_sparse",
+      "max_truth_deviation": 3.5,
+      "description": "The same face with fewer points and a larger extraction radius.",
+      "sampling": {"count": 650, "seed": 101},
+      "extraction": {"alpha_radius": 3.8, "simplification_tolerance": 0.18},
+      "contours": [{"outer": {"type": "polygon", "vertices": [[0, 0], [48, 0], [48, 30], [0, 30]]}}]
+    },
+    {
+      "id": "concave_slot",
+      "max_truth_deviation": 1.8,
+      "description": "A concave step and a narrow rectangular slot open to the boundary.",
+      "sampling": {"count": 6000, "seed": 102},
+      "extraction": {"alpha_radius": 1.25},
+      "contours": [{"outer": {"type": "polygon", "vertices": [[0, 0], [52, 0], [52, 23], [45, 23], [45, 34], [28, 34], [28, 22], [24, 22], [24, 34], [0, 34]]}}]
+    },
+    {
+      "id": "plate_with_holes",
+      "max_truth_deviation": 1.8,
+      "description": "A measured plate with a circular bore and a rectangular hole.",
+      "sampling": {"count": 7500, "seed": 103},
+      "extraction": {"alpha_radius": 0},
+      "contours": [{
+        "outer": {"type": "polygon", "vertices": [[0, 0], [58, 0], [58, 34], [0, 34]]},
+        "holes": [
+          {"type": "ellipse", "center": [16, 17], "radii": [7, 7]},
+          {"type": "polygon", "vertices": [[35, 11], [49, 11], [49, 23], [35, 23]]}
+        ]
+      }]
+    },
+    {
+      "id": "rounded_plate",
+      "max_truth_deviation": 1.6,
+      "description": "Four tangent fillets with known 6 mm radii.",
+      "sampling": {"count": 5000, "seed": 104},
+      "extraction": {"alpha_radius": 0},
+      "contours": [{"outer": {"type": "rounded_rectangle", "origin": [0, 0], "size": [48, 28], "radius": 6}}]
+    },
+    {
+      "id": "rotated_ellipse",
+      "max_truth_deviation": 1.6,
+      "description": "A noncircular analytic outline rotated through 25 degrees.",
+      "sampling": {"count": 3600, "seed": 105},
+      "extraction": {"alpha_radius": 0},
+      "contours": [{"outer": {"type": "ellipse", "center": [10, 10], "radii": [20, 9], "rotation_deg": 25}}]
+    },
+    {
+      "id": "multiple_regions",
+      "max_truth_deviation": 1.7,
+      "description": "Two separate regions with an interior hole in the second.",
+      "sampling": {"count": 3300, "seed": 106},
+      "extraction": {"alpha_radius": 0.95},
+      "contours": [
+        {"outer": {"type": "polygon", "vertices": [[0, 0], [17, 0], [17, 12], [0, 12]]}},
+        {
+          "outer": {"type": "rounded_rectangle", "origin": [24, 1], "size": [20, 17], "radius": 3},
+          "holes": [{"type": "ellipse", "center": [34, 9], "radii": [3.3, 3.3]}]
+        }
+      ]
+    },
+    {
+      "id": "radius_too_small",
+      "description": "A positive but tiny alpha radius leaves no supported triangle or closed contour.",
+      "sampling": {"count": 160, "seed": 107},
+      "extraction": {"alpha_radius": 0.000001, "simplification_tolerance": 0},
+      "expected_status": "no_closed_boundary",
+      "contours": [{"outer": {"type": "polygon", "vertices": [[0, 0], [48, 0], [48, 30], [0, 30]]}}]
+    }
+  ]
+}

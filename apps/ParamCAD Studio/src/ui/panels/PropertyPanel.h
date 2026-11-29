@@ -16,6 +16,7 @@ class QTabWidget;
 class ReconstructPanel;
 class RenderPanel;
 class SketchEntityPanel;
+class ExternalTriggerPanel;
 class PointCloudPanel;
 class PointCloudRelationsPanel;
 class FeatureDetailsPanel;
@@ -34,7 +35,10 @@ public:
     SketchEntityPanel* sketchEntityPanel() const;
     PointCloudPanel* pointCloudPanel() const;
     PointCloudRelationsPanel* pointCloudRelationsPanel() const;
+    ExternalTriggerPanel* externalTriggerPanel() const;
     void showPointCloudProperties();
+    void showExternalTrigger();
+    void showBoundaryFittingDatasetTrigger();
     FeatureDetailsPanel* featureDetailsPanel() const;
     void showFeatureDetails();
     void showProjectionDebug(QWidget* page);
@@ -78,6 +82,8 @@ private:
     CapturePanel* m_capturePanel = nullptr;
     ReconstructPanel* m_reconstructPanel = nullptr;
     SketchEntityPanel* m_sketchEntityPanel = nullptr;
+    ExternalTriggerPanel* m_externalTriggerPanel = nullptr;
+    ExternalTriggerPanel* m_boundaryFittingDatasetPanel = nullptr;
     PointCloudPanel* m_pointCloudPanel = nullptr;
     FeatureDetailsPanel* m_featureDetailsPanel = nullptr;
 

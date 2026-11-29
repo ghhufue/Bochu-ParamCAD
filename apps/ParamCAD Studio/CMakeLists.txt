@@ -384,6 +384,8 @@ qt_add_executable(CadPointCloudClient WIN32
     src/ui/panels/PropertyPanel.cpp
     src/ui/panels/PointCloudPanel.h
     src/ui/panels/PointCloudPanel.cpp
+    src/ui/panels/ExternalTriggerPanel.h
+    src/ui/panels/ExternalTriggerPanel.cpp
     src/ui/panels/PointCloudRelationsPanel.h
     src/ui/panels/PointCloudRelationsPanel.cpp
     src/ui/panels/CameraPanel.h
@@ -924,6 +926,23 @@ if(CAD_CLIENT_BUILD_TESTS)
         ENVIRONMENT_MODIFICATION
             "PATH=path_list_prepend:${OpenCASCADE_BINARY_DIR}"
     )
+
+    # The trigger front end must build its fields from external JSON and pass
+    # them to the script; the test writes both fixtures at run time.
+    add_executable(external_trigger_panel_test
+        tests/external_trigger_panel_test.cpp
+        src/ui/panels/ExternalTriggerPanel.cpp
+        src/app/ProjectPaths.cpp
+    )
+    target_include_directories(external_trigger_panel_test PRIVATE src)
+    target_link_libraries(external_trigger_panel_test PRIVATE Qt6::Core Qt6::Widgets
+        GeometricReconstruction::GeometricReconstruction)
+    if(MSVC)
+        target_compile_options(external_trigger_panel_test PRIVATE /W4 /permissive- /utf-8)
+    endif()
+    add_test(NAME external_trigger_panel_test COMMAND external_trigger_panel_test)
+    set_tests_properties(external_trigger_panel_test PROPERTIES TIMEOUT 60
+        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:CadPointCloudClient>")
 
     # Language resolution order (--lang, environment, stored preference) and
     # the normalization used by the Settings > Language menu.

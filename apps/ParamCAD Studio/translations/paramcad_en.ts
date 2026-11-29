@@ -4444,4 +4444,217 @@ Photos from the previous successful detection are still available.</translation>
         <translation>%1 mm</translation>
     </message>
 </context>
+<context>
+    <name>MainWindow</name>
+    <message>
+        <source>测试与验证</source>
+        <translation>Tests and Validation</translation>
+    </message>
+    <message>
+        <source>从 STEP 模型采样点云</source>
+        <translation>Sample Point Clouds from STEP Models</translation>
+    </message>
+    <message>
+        <source>在属性面板中按外部参数定义触发采样脚本，生成本地点云数据集。</source>
+        <translation>Trigger the sampling script from the properties panel with externally defined parameters.</translation>
+    </message>
+    <message>
+        <source>生成边界拟合数据集</source>
+        <translation>Build Boundary Fitting Dataset</translation>
+    </message>
+    <message>
+        <source>从闭合面域采样点云并替换上一批边界拟合测试数据。</source>
+        <translation>Sample point clouds inside closed regions and replace the previous boundary fitting dataset.</translation>
+    </message>
+</context>
+<context>
+    <name>PropertyPanel</name>
+    <message>
+        <source>STEP 采样</source>
+        <translation>STEP Sampling</translation>
+    </message>
+    <message>
+        <source>边界拟合数据</source>
+        <translation>Boundary Fitting Data</translation>
+    </message>
+</context>
+<context>
+    <name>ExternalTriggerPanel</name>
+    <message>
+        <source>外部触发脚本（.exe / .py / .ps1 / .bat / .cmd）</source>
+        <translation>External trigger script (.exe / .py / .ps1 / .bat / .cmd)</translation>
+    </message>
+    <message>
+        <source>浏览…</source>
+        <translation>Browse…</translation>
+    </message>
+    <message>
+        <source>包含参数定义 JSON 的目录</source>
+        <translation>Directory containing the parameter JSON definitions</translation>
+    </message>
+    <message>
+        <source>重新加载</source>
+        <translation>Reload</translation>
+    </message>
+    <message>
+        <source>外部触发</source>
+        <translation>External Trigger</translation>
+    </message>
+    <message>
+        <source>触发脚本</source>
+        <translation>Trigger Script</translation>
+    </message>
+    <message>
+        <source>参数目录</source>
+        <translation>Parameter Directory</translation>
+    </message>
+    <message>
+        <source>请选择参数目录；面板会按其中的 JSON 定义自动生成参数。</source>
+        <translation>Choose a parameter directory; the panel builds its fields from the JSON definitions it contains.</translation>
+    </message>
+    <message>
+        <source>参数</source>
+        <translation>Parameters</translation>
+    </message>
+    <message>
+        <source>运行</source>
+        <translation>Run</translation>
+    </message>
+    <message>
+        <source>停止</source>
+        <translation>Stop</translation>
+    </message>
+    <message>
+        <source>就绪。选择触发脚本和参数目录后运行。</source>
+        <translation>Ready. Choose a trigger script and parameter directory, then run.</translation>
+    </message>
+    <message>
+        <source>可执行或脚本 (*.exe *.py *.ps1 *.bat *.cmd);;所有文件 (*)</source>
+        <translation>Executables and scripts (*.exe *.py *.ps1 *.bat *.cmd);;All Files (*)</translation>
+    </message>
+    <message>
+        <source>选择触发脚本</source>
+        <translation>Choose Trigger Script</translation>
+    </message>
+    <message>
+        <source>选择参数目录</source>
+        <translation>Choose Parameter Directory</translation>
+    </message>
+    <message>
+        <source>参数目录不存在：%1</source>
+        <translation>The parameter directory does not exist: %1</translation>
+    </message>
+    <message>
+        <source>参数目录不存在。</source>
+        <translation>The parameter directory does not exist.</translation>
+    </message>
+    <message>
+        <source>%1：无法读取。</source>
+        <translation>%1: cannot be read.</translation>
+    </message>
+    <message>
+        <source>%1：缺少 parameters 数组。</source>
+        <translation>%1: missing a parameters array.</translation>
+    </message>
+    <message>
+        <source>%1：不是 JSON 对象或数组。</source>
+        <translation>%1: not a JSON object or array.</translation>
+    </message>
+    <message>
+        <source>%1：参数项不是对象。</source>
+        <translation>%1: a parameter entry is not an object.</translation>
+    </message>
+    <message>
+        <source>%1：参数缺少 key。</source>
+        <translation>%1: a parameter is missing its key.</translation>
+    </message>
+    <message>
+        <source>%1：参数 %2 重复。</source>
+        <translation>%1: parameter %2 is duplicated.</translation>
+    </message>
+    <message>
+        <source>%1：枚举参数 %2 没有 options。</source>
+        <translation>%1: enum parameter %2 has no options.</translation>
+    </message>
+    <message>
+        <source>参数目录中没有可用的参数定义。</source>
+        <translation>The parameter directory contains no usable definitions.</translation>
+    </message>
+    <message>
+        <source>没有可用的参数定义。</source>
+        <translation>No usable parameter definitions.</translation>
+    </message>
+    <message>
+        <source>已加载 %1 个参数。</source>
+        <translation>Loaded %1 parameters.</translation>
+    </message>
+    <message>
+        <source>已加载 %1 个参数，部分定义被跳过：%2</source>
+        <translation>Loaded %1 parameters; some definitions were skipped: %2</translation>
+    </message>
+    <message>
+        <source>所有文件 (*)</source>
+        <translation>All Files (*)</translation>
+    </message>
+    <message>
+        <source>选择目录</source>
+        <translation>Choose Directory</translation>
+    </message>
+    <message>
+        <source>选择文件</source>
+        <translation>Choose File</translation>
+    </message>
+    <message>
+        <source>触发脚本不存在：%1</source>
+        <translation>The trigger script does not exist: %1</translation>
+    </message>
+    <message>
+        <source>找不到 Python 解释器，无法运行触发脚本。</source>
+        <translation>No Python interpreter was found; the trigger script cannot run.</translation>
+    </message>
+    <message>
+        <source>找不到 PowerShell，无法运行触发脚本。</source>
+        <translation>PowerShell was not found; the trigger script cannot run.</translation>
+    </message>
+    <message>
+        <source>找不到命令解释器，无法运行触发脚本。</source>
+        <translation>No command interpreter was found; the trigger script cannot run.</translation>
+    </message>
+    <message>
+        <source>&gt; %1</source>
+        <translation>&gt; %1</translation>
+    </message>
+    <message>
+        <source>正在运行…</source>
+        <translation>Running…</translation>
+    </message>
+    <message>
+        <source>已停止。</source>
+        <translation>Stopped.</translation>
+    </message>
+    <message>
+        <source>运行结束（退出码 %1）。</source>
+        <translation>Finished (exit code %1).</translation>
+    </message>
+    <message>
+        <source>运行失败（退出码 %1）。</source>
+        <translation>Failed (exit code %1).</translation>
+    </message>
+    <message>
+        <source>无法启动外部进程：%1</source>
+        <translation>Cannot start the external process: %1</translation>
+    </message>
+    <message>
+        <source>无法启动外部进程。</source>
+        <translation>Cannot start the external process.</translation>
+    </message>
+    <message>
+        <source>使用配置文件中的触发脚本和参数目录。</source>
+        <translation>Using the trigger script and parameter directory from the configuration file.</translation>
+    </message>
+    <message>
+        <source>配置的触发脚本或参数目录不存在，请手动指定。</source>
+        <translation>The configured trigger script or parameter directory does not exist; specify them manually.</translation>
+    </message>
+</context>
 </TS>

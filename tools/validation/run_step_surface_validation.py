@@ -12,13 +12,16 @@ import json
 import math
 import os
 from pathlib import Path
-import random
 import subprocess
 import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_ENGINE = ROOT / "apps/ParamCAD Studio/build/msvc-debug/Release/cad_reconstruction_validation.exe"
+sys.path.insert(0, str(ROOT / "validation" / "tests"))
+
+from utils.step_sampling import DEFAULT_ENGINE, step_cloud_metadata, step_sample_arguments
+from utils.surface_sampling import (DEFAULT_SAMPLING_SEED, NoiseOptions, SamplingOptions, add_ply_noise,
+                                    validate_seed, write_cloud_metadata)
 
 
 def write_json(path: Path, value: dict) -> None:
@@ -31,21 +34,6 @@ def sha256(path: Path) -> str:
         for block in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(block)
     return digest.hexdigest()
-
-
-def add_noise(source: Path, target: Path, sigma: float, seed: int) -> None:
-    randomizer = random.Random(seed)
-    with source.open(encoding="ascii") as original, target.open("w", encoding="ascii") as noisy:
-        for line in original:
-            noisy.write(line)
-            if line.strip() == "end_header":
-                break
-        for line in original:
-            values = list(map(float, line.split()))
-            for axis in range(3):
-                values[axis] += randomizer.gauss(0, sigma)
-            noisy.write(" ".join(format(value, ".17g") for value in values) + "\n")
-    write_json(target.with_suffix(".json"), {"unit": "mm", "source": "noisy_step_samples", "sigma_mm": sigma})
 
 
 def run_stage(engine: Path, output: Path, mode: str, arguments: list[str]) -> dict:
@@ -72,20 +60,24 @@ def main() -> int:
     parser.add_argument("model", type=Path)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--executable", type=Path, default=DEFAULT_ENGINE)
-    parser.add_argument("--spacing", type=float, default=0.5)
+    density = parser.add_mutually_exclusive_group()
+    density.add_argument("--spacing", type=float, help="Nominal point spacing in mm. Defaults to 0.5.")
+    density.add_argument("--density", type=float, help="Nominal points per square millimetre.")
     parser.add_argument("--tolerance", type=float, default=0.05)
     parser.add_argument("--noise", type=float, default=0.0, help="Seeded position noise sigma in mm")
-    parser.add_argument("--seed", type=int, default=4500)
+    parser.add_argument("--seed", type=int, default=4500, help="Recognition seed and default noise seed")
+    parser.add_argument("--sampling-seed", type=int, default=DEFAULT_SAMPLING_SEED)
+    parser.add_argument("--noise-seed", type=int)
     parser.add_argument("--skip-client", action="store_true")
     parser.add_argument("--replay", action="store_true", help="Reuse saved samples and archive previous reports")
     args = parser.parse_args()
     try:
-        for name in ("spacing", "tolerance", "noise"):
-            value = getattr(args, name)
-            if not math.isfinite(value) or value < 0 or (name != "noise" and value == 0):
-                raise ValueError(f"Invalid {name}")
-        if not 0 <= args.seed <= 2**32 - 1:
-            raise ValueError("Seed must be an unsigned 32-bit integer")
+        if not math.isfinite(args.tolerance) or args.tolerance <= 0:
+            raise ValueError("Invalid tolerance")
+        validate_seed(args.seed)
+        sampling = SamplingOptions(spacing_mm=args.spacing, density_points_per_mm2=args.density,
+                                   sampling_seed=args.sampling_seed)
+        noise = NoiseOptions(args.noise, args.seed if args.noise_seed is None else args.noise_seed)
         model, engine, output = args.model.resolve(), args.executable.resolve(), args.output.resolve()
         if not model.is_file() or not engine.is_file():
             raise ValueError("STEP model and validation executable must exist")
@@ -98,13 +90,16 @@ def main() -> int:
         cloud, reference = output / "cloud.ply", output / "reference.json"
         if args.replay:
             previous = json.loads((output / "summary.json").read_text(encoding="utf-8"))
-            if previous["source_sha256"] != sha256(model) or previous["noise_sigma_mm"] != args.noise or previous["ransac_seed"] != args.seed:
+            if (previous["source_sha256"] != sha256(model) or previous["noise_sigma_mm"] != noise.sigma_mm
+                    or previous["ransac_seed"] != args.seed
+                    or previous.get("sampling_seed", DEFAULT_SAMPLING_SEED) != sampling.sampling_seed
+                    or previous.get("noise_seed", previous["ransac_seed"]) != noise.seed):
                 raise ValueError("Replay source, noise and seed must match the saved case")
-            cloud = output / ("cloud-noisy.ply" if args.noise else "cloud.ply")
+            cloud = output / ("cloud-noisy.ply" if noise.sigma_mm else "cloud.ply")
             if previous["cloud_sha256"] != sha256(cloud):
                 raise ValueError("Saved replay cloud has changed")
             sampled = json.loads(reference.read_text(encoding="utf-8"))
-            if not math.isclose(sampled.get("spacing_mm", math.nan), args.spacing):
+            if not math.isclose(sampled.get("spacing_mm", math.nan), sampling.nominal_spacing_mm):
                 raise ValueError("Replay sampling spacing does not match; regenerate the validation cloud")
             if sampled.get("edge_fidelity_enabled", False):
                 raise ValueError("Showcase edge-fidelity samples cannot be used for correctness validation")
@@ -117,11 +112,14 @@ def main() -> int:
                 if source.is_file():
                     source.rename(archive / name)
         else:
-            sampled = run_stage(engine, output, "sample", [str(model), str(reference), str(cloud), str(args.spacing)])
+            sampled = run_stage(engine, output, "sample", step_sample_arguments(model, reference, cloud, sampling))
             clean_hash = sha256(cloud)
-            if args.noise:
+        metadata = step_cloud_metadata(sampled, sampling)
+        if not args.replay:
+            write_cloud_metadata(cloud, metadata)
+            if noise.sigma_mm:
                 noisy = output / "cloud-noisy.ply"
-                add_noise(cloud, noisy, args.noise, args.seed)
+                add_ply_noise(cloud, noisy, noise, {**metadata, "source": "noisy_step_samples", "sigma_mm": noise.sigma_mm})
                 cloud = noisy
         os.environ["PCAD_RANSAC_SEED"] = str(args.seed)
         reports = {}
@@ -135,7 +133,8 @@ def main() -> int:
             "reference_labels_used_by_recognition": False,
             "source_step": str(model), "source_sha256": sha256(model),
             "cloud": str(cloud), "clean_cloud_sha256": clean_hash, "cloud_sha256": sha256(cloud),
-            "unit": "mm", "noise_sigma_mm": args.noise, "ransac_seed": args.seed,
+            "unit": "mm", "noise_sigma_mm": noise.sigma_mm, "noise_seed": noise.seed, "ransac_seed": args.seed,
+            "sampling_seed": sampling.sampling_seed, "sampling": metadata,
             "required_per_face_coverage": 0.98, "tolerance_mm": args.tolerance,
             "points": sampled["points"], "solid_instances": sampled["solid_count"], "faces": sampled["face_count"],
             "results": {mode: {key: report[key] for key in

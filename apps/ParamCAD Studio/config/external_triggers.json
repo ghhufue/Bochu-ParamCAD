@@ -1,0 +1,11 @@
+{
+  "schema": "paramcad.external-triggers",
+  "version": 1,
+  "triggers": {
+    "buildBoundaryFittingDataset": {
+      "script": "validation/tests/boundary_fitting/dataset/build.py",
+      "parameterDirectory": "validation/tests/boundary_fitting/dataset/parameters",
+      "arguments": ["--replace-generated", "--require-cases"]
+    }
+  }
+}

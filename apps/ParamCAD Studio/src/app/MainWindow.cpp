@@ -524,6 +524,14 @@ void MainWindow::createActions()
     m_reconstructToolAction = new QAction(tr("重建点云"), this);
     m_reconstructToolAction->setCheckable(true);
     m_reconstructToolAction->setToolTip(tr("由多视角图像重建点云"));
+    m_externalTriggerAction = new QAction(tr("从 STEP 模型采样点云"), this);
+    m_externalTriggerAction->setObjectName(QStringLiteral("sampleStepCloudsAction"));
+    m_externalTriggerAction->setToolTip(
+        tr("在属性面板中按外部参数定义触发采样脚本，生成本地点云数据集。"));
+    m_buildBoundaryFittingDatasetAction = new QAction(tr("生成边界拟合数据集"), this);
+    m_buildBoundaryFittingDatasetAction->setObjectName(QStringLiteral("buildBoundaryFittingDatasetAction"));
+    m_buildBoundaryFittingDatasetAction->setToolTip(
+        tr("从闭合面域采样点云并替换上一批边界拟合测试数据。"));
     m_textEditAction = new QAction(tr("文字修改参数"), this);
     m_textEditAction->setObjectName("textParameterEditAction");
     m_textEditAction->setToolTip(tr("打开中文尺寸修改与预览"));
@@ -617,6 +625,11 @@ void MainWindow::createMenus()
     toolsMenu->addAction(m_newSketchAction);
     toolsMenu->addAction(m_openModelingTabAction);
     toolsMenu->addAction(m_textEditAction);
+    toolsMenu->addSeparator();
+    QMenu* validationMenu = toolsMenu->addMenu(tr("测试与验证"));
+    validationMenu->setObjectName(QStringLiteral("testsAndValidationMenu"));
+    validationMenu->addAction(m_externalTriggerAction);
+    validationMenu->addAction(m_buildBoundaryFittingDatasetAction);
 
     QMenu* helpMenu = menuBar()->addMenu(tr("帮助(&H)"));
     QAction* aboutAction = helpMenu->addAction(tr("关于"));
@@ -741,6 +754,8 @@ void MainWindow::createDockPanels()
     addDockWidget(Qt::RightDockWidgetArea, propertyDock);
     connect(m_projectionDebugAction, &QAction::triggered, propertyDock, &QWidget::show);
     connect(m_captureToolAction, &QAction::triggered, propertyDock, &QWidget::show);
+    connect(m_externalTriggerAction, &QAction::triggered, propertyDock, &QWidget::show);
+    connect(m_buildBoundaryFittingDatasetAction, &QAction::triggered, propertyDock, &QWidget::show);
 
     m_console = new QPlainTextEdit(this);
     m_console->setReadOnly(true);
@@ -803,6 +818,10 @@ void MainWindow::connectUi()
     connect(m_analyzeCadSurfacesAction, &QAction::triggered, this, &MainWindow::showDocumentViewport);
     connect(m_analyzeCadSurfacesAction, &QAction::triggered, m_pointCloudWorkspace,
             &PointCloudWorkspaceController::reconstructCadSurfaces);
+    connect(m_externalTriggerAction, &QAction::triggered,
+            m_propertyPanel, &PropertyPanel::showExternalTrigger);
+    connect(m_buildBoundaryFittingDatasetAction, &QAction::triggered,
+            m_propertyPanel, &PropertyPanel::showBoundaryFittingDatasetTrigger);
     connect(m_reconstructCadAction, &QAction::triggered, this, &MainWindow::showDocumentViewport);
     connect(m_reconstructCadAction, &QAction::triggered, m_pointCloudWorkspace, &PointCloudWorkspaceController::reconstructCad);
     connect(m_viewer, &VTKViewer::bodyShapeChanged, this, [this](const TopoDS_Shape& shape) {

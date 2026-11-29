@@ -13,6 +13,8 @@ class QLabel;
 class QLineEdit;
 class QPushButton;
 class QComboBox;
+class QScrollArea;
+class QSlider;
 class QSpinBox;
 class QStackedWidget;
 class QTabWidget;
@@ -61,8 +63,6 @@ signals:
     void contourFitRequested(double tolerance, int maximumEdges, bool recognizeCircles,
                              bool engineering, double maximumLineTolerance, double circleTolerance);
     void contourSketchRequested();
-    void detectRequested();
-    void reconstructRequested();
     void cancelCadRequested();
     void inferRequested();
     void refitRequested(int id);
@@ -86,8 +86,10 @@ signals:
     void analysisExportRequested();
 
 private:
+    enum class CollectionSort { Id, Confidence, Area };
     int selectedRegion() const;
     int selectedRelation() const;
+    void applyCollectionOrder();
     void updateActions();
     void setCloudAvailable(bool available);
     void createRegion();
@@ -118,7 +120,13 @@ private:
     QStackedWidget* m_boundaryPage;
     QWidget* m_boundaryInspection;
     QWidget* m_junctionPanel = nullptr;
-    QWidget* m_cloudActions;
+    QToolButton* m_advancedToggle;
+    QScrollArea* m_advancedScroll;
+    QComboBox* m_collectionSort;
+    QSlider* m_confidenceCutoff;
+    QLabel* m_confidenceCutoffValue;
+    CollectionSort m_collectionSortMode = CollectionSort::Id;
+    double m_confidenceThreshold = 0.0;
     QLabel* m_boundarySummary;
     QPushButton* m_closeBoundary;
     std::array<QCheckBox*, 4> m_boundaryLayers;
@@ -150,11 +158,8 @@ private:
     QCheckBox* m_automaticSurfaces;
     QDoubleSpinBox* m_relationTolerance;
     QDoubleSpinBox* m_angleTolerance;
-    QPushButton* m_detect;
     QPushButton* m_cancelCad;
     QPushButton* m_infer;
-    QToolButton* m_reconstruct;
-    QAction* m_reconstructAction;
     QAction* m_analysisExportAction;
     QAction* m_newRegion;
     QAction* m_unassign;

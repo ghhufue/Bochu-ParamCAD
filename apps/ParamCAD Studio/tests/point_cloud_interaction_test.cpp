@@ -361,7 +361,7 @@ int previewFacePhotos(const QString& cloud, const QString& calibration, const QS
     auto* document = viewer->pointCloudDocument();
     QString error;
     require(document->load(cloud, error), qPrintable(error));
-    window.findChild<QPushButton*>("detectCloudSurfacesButton")->click();
+    window.findChild<QAction*>("analyzeCadSurfacesAction")->trigger();
     waitForAnalysis(window.findChild<QLabel*>("pointCloudRelationStatus"), 180000);
     auto* page = window.findChild<QWidget*>("cloudBoundaryPage");
     window.findChild<QTabWidget*>("pointCloudPages")->setCurrentWidget(page);
@@ -622,7 +622,7 @@ int previewCloud(const QString& path, const QString& output)
     const bool cached=QFile::exists(annotations);
     if(cached)require(document->loadAnnotations(annotations,error),qPrintable(error));
     else {
-        window.findChild<QPushButton*>("detectCloudSurfacesButton")->click();
+        window.findChild<QAction*>("analyzeCadSurfacesAction")->trigger();
         waitForAnalysis(status,180000);
     }
     require(!viewer->displayedPointCloudSurfaces().empty(),qPrintable(status->text()));
@@ -891,14 +891,14 @@ int main(int argc, char** argv)
             box.write(line.toUtf8());
         }
         box.close(); require(viewer->pointCloudDocument()->load(box.fileName(),error),"load analysis fixture");
-        auto* detect = window.findChild<QPushButton*>("detectCloudSurfacesButton");
+        auto* detect = window.findChild<QAction*>("analyzeCadSurfacesAction");
         auto* status = window.findChild<QLabel*>("pointCloudRelationStatus");
-        detect->click();
+        detect->trigger();
         viewer->pointCloudDocument()->selectPoint(0); viewer->pointCloudDocument()->assignRegion("plane","用户编辑",0);
         waitForAnalysis(status);
         require(status->text().contains("未应用") && viewer->pointCloudDocument()->selection().regions().size()==1,
             "concurrent user edits prevent stale background evidence from overwriting work");
-        undo->trigger(); detect->click(); waitForAnalysis(status);
+        undo->trigger(); detect->trigger(); waitForAnalysis(status);
         require(viewer->pointCloudDocument()->selection().regions().size()==6 && !viewer->pointCloudDocument()->selection().relations().empty(),
             "background detection publishes fitted faces, original memberships and relationships to window");
         auto* relationList = relationTree->topLevelItem(0);
@@ -1061,7 +1061,7 @@ int main(int argc, char** argv)
                 "the original entry restores the source cloud");
         verifyContourWorkflow(window, viewer, temp);
         viewer->pointCloudDocument()->clear();
-        auto* detectAfterClear = relationships->findChild<QPushButton*>("detectCloudSurfacesButton");
+        auto* detectAfterClear = window.findChild<QAction*>("analyzeCadSurfacesAction");
         require(detectAfterClear && !detectAfterClear->isEnabled() && junctions->isEnabled(),
                 "clearing the cloud disables cloud-specific controls and keeps bundle inspection available");
         require(document->sourcePath().isEmpty(), "clear resets the shared source identity");

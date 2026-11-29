@@ -42,6 +42,38 @@
 
 **真值使用时机。** STEP 采样和性能验证都在检测结束后才读取参考清单或源 STEP。报告的 `source_model_read=false`、`topology_correspondence_used=false`、`reference_labels_used=false` 用于声明这一点。实拍点云的人工审核结论保存在 `decisions.json` 与 `fit_test_set.json`，只收录人工判定“正确”的点云。
 
+## 客户端外部触发面板
+
+**工具 → 测试与验证 → 从 STEP 模型采样点云** 打开属性面板中的外部触发页。客户端不再包含采样算法，只保存两个设置：触发脚本位置和参数目录。参数目录中的 `*.json` 定义驱动面板动态生成控件，因此新增或删除参数不需要修改客户端；参数值本身不持久化。
+
+触发脚本和参数目录的映射维护在 `apps/ParamCAD Studio/config/external_triggers.json`。`triggers` 中以功能 ID（当前为 `sampleStepClouds`）为键；同时提供 `script` 和 `parameterDirectory` 时，面板折叠手动输入并直接使用配置路径。路径可以是绝对路径，或相对仓库根目录、配置目录、可执行文件目录的路径，按存在性依次解析。配置缺失或路径不存在时，面板显示手动输入框。
+
+```json
+{
+  "triggers": {
+    "sampleStepClouds": {
+      "script": "tools/validation/step_cloud_sampling/trigger.cmd",
+      "parameterDirectory": "tools/validation/step_cloud_sampling/parameters"
+    }
+  }
+}
+```
+
+参数目录中每个 JSON 文件可以是参数数组，或包含 `parameters` 数组的对象。参数对象支持 `key`、`label`、`type`、`default`、`minimum`、`maximum`、`step`、`decimals`、`suffix`、`options`、`mode`、`filters`、`argument`、`pass` 和 `description`。`type` 可取 `bool`、`int`、`double`、`string`、`enum`（或 `choice`）和 `path`；`path` 的 `mode` 为 `file`（默认）或 `directory`。
+
+```json
+{
+  "parameters": [
+    {"key": "spacing", "label": "目标间距", "type": "double", "default": 0.5,
+     "minimum": 0.001, "maximum": 100.0, "decimals": 3, "suffix": " mm"},
+    {"key": "preserve_edges", "label": "保留边界采样", "type": "bool", "default": false},
+    {"key": "output", "label": "输出目录", "type": "path", "mode": "directory"}
+  ]
+}
+```
+
+运行时会执行触发脚本，并按顺序追加参数：普通参数为 `--key value`；布尔参数在 `pass` 为 `flag`（默认）时仅在启用时追加 `--key`，`pass` 为 `value` 时追加 `--key true|false`。可用 `argument` 覆盖默认的 `--key`。脚本支持 `.exe`、`.py`、`.ps1`、`.bat` 和 `.cmd`，工作目录为脚本所在目录；标准输出和错误输出显示在面板日志中。
+
 ## 指标、容差与报告位置
 
 | 检查项 | 门槛或口径 | 性质 |
