@@ -78,6 +78,25 @@ vtkSmartPointer<vtkActor> observationActor(const std::vector<modeling::Vec3>& ob
     return actor;
 }
 
+vtkSmartPointer<vtkActor> openContourActor(const std::vector<std::vector<modeling::Vec3>>& edges)
+{
+    vtkNew<vtkPoints> points;
+    points->SetDataTypeToDouble();
+    vtkNew<vtkCellArray> lines;
+    for (const auto& edge : edges) {
+        lines->InsertNextCell(static_cast<int>(edge.size()));
+        for (const auto p : edge) lines->InsertCellPoint(points->InsertNextPoint(p.x, p.y, p.z));
+    }
+    vtkNew<vtkPolyData> mesh;
+    mesh->SetPoints(points);
+    mesh->SetLines(lines);
+    auto actor = meshActor(mesh);
+    actor->GetProperty()->SetColor(1., .6, .17);
+    actor->GetProperty()->SetLineWidth(3.);
+    actor->GetProperty()->LightingOff();
+    return actor;
+}
+
 void styleCell(vtkActor* actor, Label label)
 {
     auto* property = actor->GetProperty();
@@ -323,9 +342,14 @@ void BrepInspectionTab::updateDisplay()
         const QStringList stages{tr("切分面准备完成"), tr("空间划分完成"), tr("Cell 分类完成"),
             tr("内部 Cell 合并完成"), tr("最终表面构建完成"), tr("质检通过")};
         evidence.append(stages.at(static_cast<int>(attempt.stage)));
-        evidence.append(tr("外部锚点 %1 · Cell 连通分量 %2 · 内部连通分量 %3 · 共享面 %4")
-            .arg(attempt.exteriorAnchorCount).arg(attempt.cellComponentCount).arg(attempt.insideComponentCount)
-            .arg(attempt.sharedFaces.size()));
+        if (attempt.contourSewing) {
+            evidence.append(tr("轮廓缝合 · 已确认面 %1 · 推断侧壁 %2 · 未闭合边 %3")
+                .arg(attempt.contourFaceCount).arg(attempt.inferredSideFaceCount).arg(attempt.openContourEdges.size()));
+        } else {
+            evidence.append(tr("外部锚点 %1 · Cell 连通分量 %2 · 内部连通分量 %3 · 共享面 %4")
+                .arg(attempt.exteriorAnchorCount).arg(attempt.cellComponentCount).arg(attempt.insideComponentCount)
+                .arg(attempt.sharedFaces.size()));
+        }
         if (attempt.wallLimitPatches)
             evidence.append(tr("布尔容差上限 %1 mm · 限制面片 %2、%3")
                 .arg(attempt.fuzzyLimitMm, 0, 'g', 6)
@@ -355,6 +379,7 @@ void BrepInspectionTab::updateDisplay()
             m_cuttingActor->GetProperty()->SetEdgeColor(.18, .47, .54);
         }
         m_visible.push_back(m_cuttingActor);
+        if (!attempt.openContourEdges.empty()) m_visible.push_back(openContourActor(attempt.openContourEdges));
         m_details->setText(tr("%1 张切分面").arg(attempt.cuttingFaces.size()));
         const QStringList kinds{tr("平面"), tr("圆柱"), tr("圆锥"), tr("球面"), tr("环面"), tr("自由曲面")};
         for (std::size_t i = 0; i < attempt.cuttingFaceEvidence.size(); ++i) {

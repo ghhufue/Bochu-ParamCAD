@@ -27,6 +27,7 @@
 #include <string>
 
 class TopoDS_Shape;
+class QResizeEvent;
 class vtkAxesActor;
 class vtkCallbackCommand;
 class vtkGenericOpenGLRenderWindow;
@@ -36,6 +37,7 @@ class vtkRenderer;
 class vtkActor;
 struct PointCloudContourInput;
 namespace contour_fitting { struct ParameterizationResult; }
+namespace capture { struct ViewCoverage; }
 
 class VTKViewer final : public QVTKOpenGLNativeWidget
 {
@@ -78,6 +80,8 @@ public:
     // Freeze only visible body geometry into a renderer-neutral value object.
     // Display overlays, point clouds and the legacy surface decal are excluded.
     capture::Geometry captureGeometry() const;
+    void setCaptureCoverage(const capture::ViewCoverage& coverage);
+    void clearCaptureCoverage();
 
     // Pixel size of the render window that captureImage() resizes from. It
     // differs from the requested output size, which is what makes the
@@ -221,6 +225,8 @@ signals:
     void boxReferenceSelectionCancelled();
     void sketchInteractionChanged(bool enabled);
     void objectVisibilityChanged(bool visible);
+    void objectTransformChanged();
+    void captureViewportResized();
     void pointCloudVisibilityChanged(bool visible);
     // Native geometry publication; consumers retain their own OCCT handle.
     void bodyShapeChanged(const TopoDS_Shape& shape);
@@ -259,6 +265,8 @@ signals:
     void sketchDeleteRequested();
 
 private:
+    void resizeEvent(QResizeEvent* event) override;
+    void setCaptureCoverageVisible(bool visible);
     void renderFrame(bool interacting);
     void refreshAssemblyBoundaries();
     void alignCameraToPlane(vtkRenderer* renderer, const double center[3], const double normal[3],
@@ -300,6 +308,7 @@ private:
     bool m_referenceSelection = false;
     vtkSmartPointer<SketchInteractorStyle> m_interactorStyle;
     BodyActor m_bodyActor;
+    vtkSmartPointer<vtkActor> m_captureCoverageActor;
     ProjectionPreviewActor m_projectionPreview;
     ProjectionPreviewActor m_cadSolidPreview;
     std::vector<vtkSmartPointer<vtkActor>> m_cadSurfacePreviews;

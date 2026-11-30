@@ -1,6 +1,7 @@
 #pragma once
 
 #include "reconstruction/surface/SurfaceAnalysis.h"
+#include <modeling/FeatureParams.h>
 
 #include <TopoDS_Solid.hxx>
 #include <TopoDS_Face.hxx>
@@ -13,6 +14,13 @@
 
 namespace reconstruction {
 
+struct BrepPlanarBoundary {
+    // One sketch per connected face, in the reconstruction millimetre frame.
+    // Sketch planes are explicit and each sketch has one outer loop and any holes.
+    std::vector<modeling::SketchFeatureParams> regions;
+    std::vector<PointId> supportPointIds;
+};
+
 struct BrepClosureOptions {
     double planeMarginFraction = 0.15;
     double freeformExtendFraction = 0.12;
@@ -21,6 +29,7 @@ struct BrepClosureOptions {
     bool separateRegularHoles = true;
     double maxAllowedP95Multiplier = 4.0;
     bool collectInspection = false;
+    std::vector<BrepPlanarBoundary> planarBoundaries;
 };
 
 struct BrepThinCellEvidence {
@@ -65,8 +74,11 @@ struct BrepSharedFace {
     std::size_t secondCell = 0;
     std::vector<std::size_t> cuttingFaces;
     double areaMm2 = 0;
+    // Support used by the graph cut, including the planar contour when available.
     std::optional<double> support;
     bool observedWall = false;
+    std::optional<double> pointSupport;
+    std::optional<double> pointSupportInsideContour;
 };
 
 struct BrepClosureWarning {
@@ -107,6 +119,11 @@ struct BrepInspectionAttempt {
     std::vector<BrepInspectionCell> cells;
     TopoDS_Solid solidBeforeHoleCuts;
     std::vector<TopoDS_Shape> holeTools;
+    bool contourSewing = false;
+    std::size_t contourFaceCount = 0;
+    std::size_t inferredSideFaceCount = 0;
+    std::size_t inferredEdgeSideFaceCount = 0;
+    std::vector<std::vector<modeling::Vec3>> openContourEdges;
 };
 
 struct BrepInspection {

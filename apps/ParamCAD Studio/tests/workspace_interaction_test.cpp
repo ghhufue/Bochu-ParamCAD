@@ -9,6 +9,8 @@
 #include "io/CalibratedPhotoSet.h"
 #include "io/ProjectStore.h"
 #include "app/ReconstructionController.h"
+#include "capture/QualityEvaluation.h"
+#include "capture/ScanPlanner.h"
 #include "ui/panels/CapturePanel.h"
 #include "ui/panels/PointCloudRelationsPanel.h"
 #include "ui/panels/PointCloudPanel.h"
@@ -98,14 +100,50 @@ void verifyMainMenu(MainWindow& window)
         require(entries == 1, "command appears once in the main menus");
     };
     verify("Open Model", "&File");
-    for (const auto* command : {"New Sketch", "Capture Image", "Reconstruct Point Cloud",
+    for (const auto* command : {"New Sketch", "Reconstruct Point Cloud",
                                 "Analyze Surfaces and Relations", "Generate Closed B-Rep",
-                                "Parametric Modeling", "Edit parameters by text", "Capture STEP..."}) {
+                                "Parametric Modeling", "Edit parameters by text"}) {
         verify(command, "&Tools");
+    }
+    QMenu* toolsMenu = nullptr;
+    for (auto* menuAction : window.menuBar()->actions()) {
+        if (menuAction->menu() && menuAction->menu()->title() == QLatin1String("&Tools")) {
+            toolsMenu = menuAction->menu();
+        }
+    }
+    require(toolsMenu, "main menu bar exposes Tools");
+    auto* captureMenu = window.findChild<QMenu*>("captureMenu");
+    require(captureMenu && toolsMenu->actions().contains(captureMenu->menuAction()) &&
+                captureMenu->menuAction()->text() == QStringLiteral("Capture"),
+            "Tools exposes the capture submenu");
+    for (const auto* command : {"Viewport screenshot", "Capture STEP...", "Capture Image"}) {
+        require(captureMenu->actions().contains(action(window, QString::fromLatin1(command))),
+                "capture submenu groups the screenshot and capture commands");
     }
 }
 
 bool sameVector(const double first[3], const double second[3]);
+
+void verifyCoverageOcclusion()
+{
+    capture::Geometry geometry;
+    geometry.positions = {{-1,-1,0}, {1,-1,0}, {0,1,0}, {-1,-1,1}, {1,-1,1}, {0,1,1}};
+    geometry.triangles = {{0,1,2}, {3,4,5}};
+    const capture::CoverageView front{{}, capture::lookAt({0,0,10}, {0,0,0}, {0,1,0}), 2.1};
+    const capture::CoverageView back{{}, capture::lookAt({0,0,-10}, {0,0,0}, {0,1,0}), 2.1};
+    const auto photos = capture::estimateViewCoverage(geometry, {{front, {}}, {front, {}}});
+    require(std::abs(photos.uncoveredFraction - .5) < 1e-8 &&
+            std::all_of(photos.patches.begin(), photos.patches.end(), [](const auto& patch) {
+                return patch.count == (patch.vertices[0][2] > 0 ? 2 : 0);
+            }), "each patch counts the camera views that see it through the viewport");
+    const auto scan = capture::estimateViewCoverage(geometry, {{front, back}});
+    require(scan.uncoveredFraction == 1, "a station cannot cover a point shadowed from its projector");
+    auto narrow = front;
+    narrow.parallelHalfHeight = .5;
+    const auto cropped = capture::estimateViewCoverage(geometry, {{narrow, {}}});
+    require(cropped.uncoveredFraction > .5 && cropped.uncoveredFraction < 1,
+            "the view boundary leaves partial coverage on a large triangle");
+}
 
 void verifyStepCapture(MainWindow& window, VTKViewer* mainView, const QTemporaryDir& temp)
 {
@@ -149,6 +187,52 @@ void verifyStepCapture(MainWindow& window, VTKViewer* mainView, const QTemporary
     emit panel->baseDirectoryChanged(root);
     auto* capture = window.findChild<CaptureController*>();
     auto* photo = panel->findChild<QPushButton*>("capturePhotoButton");
+    auto* mode = panel->findChild<QComboBox*>("captureMode");
+    auto* structured = panel->findChild<QPushButton*>("scanMultipleButton");
+    auto* calculate = panel->findChild<QPushButton*>("captureCoverageButton");
+    auto* clear = panel->findChild<QPushButton*>("clearCaptureCoverageButton");
+    auto* coverage = panel->findChild<QLabel*>("captureCoverageStatus");
+    const auto calculateCoverage = [&] {
+        calculate->click();
+        QElapsedTimer timer;
+        timer.start();
+        while (!calculate->isEnabled() && timer.elapsed() < 15000) {
+            QApplication::processEvents();
+            QThread::msleep(5);
+        }
+        require(calculate->isEnabled() && clear->isEnabled(), qPrintable(coverage->text()));
+    };
+    require(photo->isVisible() && !structured->isVisible(), "spherical mode only shows photo controls");
+    calculateCoverage();
+    require(coverage->text().contains("62"), "spherical coverage uses the capture ring plan");
+    mode->setCurrentIndex(1);
+    require(!photo->isVisible() && structured->isVisible() && !clear->isEnabled(),
+            "structured mode shows its own controls and clears spherical coverage");
+    auto* stationCount = panel->findChild<QSpinBox*>("scanStationCount");
+    stationCount->setValue(1);
+    calculateCoverage();
+    require(coverage->text().contains("Views checked: 1") && coverage->text().contains("zero coverage"),
+            "one structured-light station leaves uncovered areas on the STEP box");
+    auto viewingOrbit = OrbitCamera::fromCamera(centered);
+    viewingOrbit.azimuthDeg += 90;
+    preview->applyCamera(OrbitCamera::toCamera(viewingOrbit, centered, false));
+    require(clear->isEnabled(), "orbiting the viewport keeps the coverage available for inspection");
+    preview->applyCamera(centered);
+    const auto heatmapPath = temp.filePath("step-coverage.png");
+    require(preview->captureViewport(heatmapPath), "capture the coverage overlay");
+    const QImage heatmap(heatmapPath);
+    bool hasRed = false;
+    for (int y = heatmap.height()/3; y < heatmap.height()*2/3 && !hasRed; ++y)
+        for (int x = heatmap.width()/3; x < heatmap.width()*2/3 && !hasRed; ++x) {
+            const auto color = heatmap.pixelColor(x, y);
+            hasRed = color.red() > 200 && color.red() > color.green() + 65 && color.red() > color.blue() + 65;
+        }
+    require(hasRed, "the coverage preview colors unseen STEP surface red");
+    stationCount->setValue(2);
+    require(!clear->isEnabled(), "changing the station count invalidates the overlay");
+    mode->setCurrentIndex(0);
+    require(sameVector(centered.position, preview->cameraParameters().position),
+            "coverage preview keeps the capture camera pose");
     const auto screenshotRoot = qEnvironmentVariable("PARAMCAD_STEP_CAPTURE_PREVIEW_DIR");
     const auto verify = [&](std::size_t first, std::size_t count, const QString& screenshot) {
         require(capture->shots().size() == first + count, "capture publishes every successful photo");
@@ -920,6 +1004,7 @@ int main(int argc, char** argv)
         require(viewer->hasPointCloud()
                 && console->toPlainText().contains("Point Cloud loaded: 100 points"), "reconstruction completion loads cloud and preserves automation log");
         waitForCad(window, true);
+        verifyCoverageOcclusion();
         verifyStepCapture(window, viewer, temp);
 
         const QString cadCloudPath = temp.filePath("cad-box.ply");

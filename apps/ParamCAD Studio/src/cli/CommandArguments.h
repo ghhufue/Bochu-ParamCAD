@@ -31,8 +31,8 @@ inline ReconstructRequest reconstructionRequest(const QStringList& arguments){
     r.engine=o.get("--engine","auto");r.matcher=o.get("--matcher","exhaustive");
     if(!QStringList{"auto","colmap","structured_light"}.contains(r.engine))Options::fail("Invalid --engine");
     if(!QStringList{"exhaustive","sequential"}.contains(r.matcher))Options::fail("Invalid --matcher");
-    bool ok=false;r.voxelSizeMm=o.get("--voxel-size-mm","0.2").toDouble(&ok);
-    if(!ok||!(r.voxelSizeMm>0)||!std::isfinite(r.voxelSizeMm))Options::fail("Invalid --voxel-size-mm");
+    bool ok=false;r.voxelSizeMm=o.get("--voxel-size-mm","0").toDouble(&ok);
+    if(!ok||r.voxelSizeMm<0||!std::isfinite(r.voxelSizeMm))Options::fail("Invalid --voxel-size-mm");
     r.minContrast=o.get("--min-contrast","8").toDouble(&ok);
     if(!ok||r.minContrast<0||!std::isfinite(r.minContrast))Options::fail("Invalid --min-contrast");
     r.dense=o.flags.contains("--dense");r.useCameraInfo=!o.flags.contains("--no-camera-info");return r;

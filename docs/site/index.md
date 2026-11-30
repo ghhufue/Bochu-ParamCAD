@@ -3,20 +3,26 @@ layout: home
 
 hero:
   name: Bochu Capstone
-  text: 从多视角图像到参数化 CAD
-  tagline: ParamCAD Studio 项目技术文档
+  text: 从多视角图像到 CAD
+  tagline: ParamCAD Studio 的点云重建、闭合 B-Rep 与参数化建模文档
   actions:
     - theme: brand
       text: 快速开始
       link: /getting-started/
     - theme: alt
-      text: 点云转模型：五个模块
-      link: /modules/point-cloud-to-cad
+      text: 闭合 B-Rep 重建
+      link: /modules/closed-brep
 
 features:
   - title: 模块手册
-    details: 从图像生成点云，再按分割、拓展验证、特征识别、分组闭合和建模交付理解点云转模型。
+    details: 查看虚拟拍摄、点云处理、CAD 重建和工程导出的操作与实现。
     link: /modules/
+  - title: 拍摄覆盖预览
+    details: 拍摄前检查球面或多站结构光计划能覆盖哪些模型表面。
+    link: /modules/capture#拍摄覆盖预览
+  - title: 多视角照片轮廓检查
+    details: 将点云面片投影到标定照片，核对遮挡、外边界与孔环。
+    link: /modules/photo-contours
   - title: 算法原理
     details: 记录几何处理方法、判定条件和适用范围。
     link: /algorithms/

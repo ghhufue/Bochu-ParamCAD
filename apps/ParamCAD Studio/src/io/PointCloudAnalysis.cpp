@@ -269,8 +269,10 @@ PointCloudAnalysisResult analysePointCloud(const PlyCloud& cloud,
                 });
             }
             const reconstruction::SurfaceSupportDecision* dominant=nullptr;
+            const auto validatedPatch=j<ownership.validatedPatchIds.size()?ownership.validatedPatchIds[j]:0;
             for(const auto& d:finalReport.decisions)
-                if(d.proposalId==proposalId && d.verdict==reconstruction::SupportVerdict::Accepted && (!dominant || d.area>dominant->area))dominant=&d;
+                if(d.proposalId==proposalId && d.verdict==reconstruction::SupportVerdict::Accepted &&
+                    (!validatedPatch || d.patchId==validatedPatch) && (!dominant || d.area>dominant->area))dominant=&d;
             if(dominant) {
                 const auto& d=*dominant;
                 region.supportValidation["proposal_id"]=qint64(d.proposalId);region.supportValidation["patch_id"]=qint64(d.patchId);

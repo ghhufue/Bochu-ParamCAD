@@ -47,7 +47,7 @@ ctest --test-dir "apps/ParamCAD Studio/build/msvc-debug" -C Release -R surface_s
 - 通孔与盲孔匹配；
 - 真实检测器与支撑验证链路。
 
-客户端侧同步更新 `cad_reconstruction_task_test`、`parameter_editing_test` 和 `workspace_interaction_test`。这些用例覆盖默认重建走实体推断、开放几何不再进入装配分支、显式 legacy 装配仍可提交、导出与特征编辑的修订语义；关闭缓存时，工作区测试还会断言重建期间收到曲面与实体预览，且预览不改变点云或模型修订。
+客户端的 `cad_reconstruction_task_test`、`parameter_editing_test` 和 `workspace_interaction_test` 覆盖参数化实体推断、显式 legacy 装配提交、导出与编辑修订语义，以及实时预览。闭合实体、轮廓约束和自由边检查另有 `closed_brep_test`。
 
 ## 固定夹具与点云串联
 

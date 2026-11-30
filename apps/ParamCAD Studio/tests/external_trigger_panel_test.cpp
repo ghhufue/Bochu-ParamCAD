@@ -91,7 +91,10 @@ int main(int argc, char** argv)
     {"key": "name", "label": "Name", "type": "string", "default": "box"},
     {"key": "output", "label": "Output", "type": "path", "mode": "directory"},
     {"key": "case", "label": "Cases", "type": "multi_enum", "default": "all",
-     "options": ["rectangle", {"value": "concave_slot", "label": "Concave slot"}, "ellipse"]}
+     "options": ["rectangle", {"value": "concave_slot", "label": "Concave slot"}, "ellipse"]},
+    {"key": "model", "type": "path", "pass": "positional", "default": "example.step"},
+    {"key": "density", "type": "double", "default": 0, "minimum": 0, "omitValue": 0},
+    {"key": "native-engine", "type": "path", "omitValue": ""}
   ]
 })");
 
@@ -112,7 +115,7 @@ int main(int argc, char** argv)
             ExternalTriggerPanel configured(nullptr, QStringLiteral("testConfiguredTrigger"));
             auto* summary = configured.findChild<QLabel*>("externalTriggerConfiguredSummary");
             auto* fields = configured.findChild<QWidget*>("externalTriggerLocationFields");
-            require(configured.parameterCount() == 6,
+            require(configured.parameterCount() == 9,
                     "configured parameter directory must generate its fields");
             require(summary && !summary->isHidden() && fields && fields->isHidden(),
                     "a complete trigger mapping must collapse the manual location fields");
@@ -134,8 +137,8 @@ int main(int argc, char** argv)
             ExternalTriggerPanel panel(nullptr, QStringLiteral("testExternalTrigger"));
             panel.setTriggerScript(script);
             panel.setParameterDirectory(parameters);
-            require(panel.reloadParameters() == 6, "all parameter definitions must load");
-            require(panel.parameterCount() == 6, "dynamic field count must match the definitions");
+            require(panel.reloadParameters() == 9, "all parameter definitions must load");
+            require(panel.parameterCount() == 9, "dynamic field count must match the definitions");
 
             auto* spacing = panel.findChild<QDoubleSpinBox*>("externalTriggerParam_spacing");
             auto* preserve = panel.findChild<QCheckBox*>("externalTriggerParam_preserve_edges");
@@ -173,6 +176,12 @@ int main(int argc, char** argv)
             require(received.contains(QStringLiteral("--case rectangle --case ellipse"))
                         && !received.contains(QStringLiteral("--case concave_slot")),
                     "multi-choice parameters must only pass checked options");
+            require(received.trimmed().endsWith(QStringLiteral("example.step")) &&
+                        !received.contains(QStringLiteral("--model")),
+                    "positional fields must pass an argument without a flag");
+            require(!received.contains(QStringLiteral("--density")) &&
+                        !received.contains(QStringLiteral("--native-engine")),
+                    "matching numeric and empty omit values must suppress their arguments");
             persistedScript = panel.triggerScript();
             persistedDirectory = panel.parameterDirectory();
         }
@@ -184,7 +193,7 @@ int main(int argc, char** argv)
                 "trigger script location must survive a restart");
         require(restored.parameterDirectory() == persistedDirectory,
                 "parameter directory must survive a restart");
-        require(restored.parameterCount() == 6, "restored panel must rebuild its fields");
+        require(restored.parameterCount() == 9, "restored panel must rebuild its fields");
 
         // The parameter viewport grows with the definitions but stops at a cap.
         const QString growth = temporary.filePath(QStringLiteral("growth"));
@@ -215,6 +224,34 @@ int main(int argc, char** argv)
                 "parameter viewport must grow with the number of definitions");
         require(parameterView->height() <= 320,
                 "parameter viewport must respect its height cap");
+
+        if (application.arguments().size() > 1) {
+            ExternalTriggerPanel sampler;
+            require(sampler.parameterCount() == 9, "the production STEP sampler must load its parameters");
+            const auto output = temporary.filePath(QStringLiteral("STEP sample"));
+            auto* model = sampler.findChild<QLineEdit*>("externalTriggerParam_model");
+            auto* directory = sampler.findChild<QLineEdit*>("externalTriggerParam_output");
+            auto* density = sampler.findChild<QDoubleSpinBox*>("externalTriggerParam_density");
+            auto* seed = sampler.findChild<QDoubleSpinBox*>("externalTriggerParam_sampling-seed");
+            auto* noise = sampler.findChild<QDoubleSpinBox*>("externalTriggerParam_noise");
+            auto* edges = sampler.findChild<QCheckBox*>("externalTriggerParam_preserve-edges");
+            require(model && directory && density && seed && noise && edges, "STEP parameter editors are missing");
+            model->setText(application.arguments().at(1));
+            directory->setText(output);
+            density->setValue(0.01);
+            seed->setValue(4294967295.0);
+            noise->setValue(0.02);
+            edges->setChecked(true);
+            sampler.findChild<QPushButton*>("externalTriggerRun")->click();
+            waitForProcess(sampler, QDir(output).filePath("cloud-noisy.ply"));
+            const auto reference = QJsonDocument::fromJson(
+                readFile(QDir(output).filePath("reference.json")).toUtf8()).object();
+            require(reference["status"] == QStringLiteral("sampled") &&
+                        reference["spacing_mm"].toDouble() == 10.0 &&
+                        reference["sampling_seed"].toDouble() == 4294967295.0 &&
+                        reference["edge_point_count"].toInt() > 0,
+                    "STEP sampling must honor the selected density, seed and edge option");
+        }
 
         std::cout << "External trigger panel test passed.\n";
         return 0;

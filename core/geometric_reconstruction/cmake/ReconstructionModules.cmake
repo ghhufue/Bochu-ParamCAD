@@ -47,6 +47,7 @@ set(RECONSTRUCTION_BREP_SOURCES
     src/brep_closure/CellsPartitioner.cpp
     src/brep_closure/CuttingGeometry.cpp
     src/brep_closure/FreeformFaces.cpp
+    src/brep_closure/PlanarBoundaries.cpp
     src/brep_closure/ThinCells.cpp
 )
 

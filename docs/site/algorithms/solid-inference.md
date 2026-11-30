@@ -1,6 +1,6 @@
 # 表面场景与实体推断
 
-阅读位置：[五个模块总览](/modules/point-cloud-to-cad)中的“3. 特征与实体识别”。本页说明默认自动重建如何在曲面分析之后生成实体候选。曲面证据与有限面片见[解析曲面拟合](/algorithms/primitive-fitting)和[面密度与曲面展开验证](/algorithms/surface-support-validation)，模板引导与既有识别器见[特征识别与几何判定](/algorithms/feature-inference)。
+无模板的参数化重建用表面场景将已验证曲面组织成实体候选。默认 CAD 入口的无历史实体流程见[闭合 B-Rep 重建与检查](/modules/closed-brep)。曲面证据与有限面片见[解析曲面拟合](/algorithms/primitive-fitting)和[面密度与曲面展开验证](/algorithms/surface-support-validation)，模板引导见[特征识别与几何判定](/algorithms/feature-inference)。
 
 实体推断不重新检测曲面、不重新分割面片、不重新估计边界。它只消费上游已经验证过的方程、有限面片、边界环和关系，生成“可能构成实体”的候选，再用观测统一评分。候选仍然不是 CAD，只有转成建模补丁并原子提交后才进入特征历史。
 

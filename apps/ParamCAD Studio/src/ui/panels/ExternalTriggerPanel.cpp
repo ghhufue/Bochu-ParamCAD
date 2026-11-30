@@ -93,6 +93,7 @@ struct ExternalTriggerPanel::ParameterDefinition
     QString placeholder;
     QString description;
     QJsonValue defaultValue;
+    QJsonValue omitValue;
     bool hasMinimum = false;
     bool hasMaximum = false;
     double minimum = 0.0;
@@ -108,6 +109,7 @@ struct ExternalTriggerPanel::Field
     QString type;
     QString argument;
     QString pass;
+    QJsonValue omitValue;
     QWidget* editor = nullptr;
     QCheckBox* boolean = nullptr;
     QSpinBox* integer = nullptr;
@@ -463,6 +465,7 @@ int ExternalTriggerPanel::reloadParameters()
             definition.placeholder = object.value(QStringLiteral("placeholder")).toString();
             definition.description = object.value(QStringLiteral("description")).toString();
             definition.defaultValue = object.value(QStringLiteral("default"));
+            definition.omitValue = object.value(QStringLiteral("omitValue"));
             definition.minimum = object.value(QStringLiteral("minimum")).toDouble(0.0);
             definition.maximum = object.value(QStringLiteral("maximum")).toDouble(0.0);
             definition.step = object.value(QStringLiteral("step")).toDouble(1.0);
@@ -529,6 +532,7 @@ void ExternalTriggerPanel::addParameter(const ParameterDefinition& definition)
     field->type = definition.type;
     field->argument = definition.argument;
     field->pass = definition.pass;
+    field->omitValue = definition.omitValue;
     const auto objectName = QStringLiteral("externalTriggerParam_") + definition.key;
 
     if (definition.type == QStringLiteral("bool")) {
@@ -637,7 +641,8 @@ QStringList ExternalTriggerPanel::parameterArguments() const
 {
     QStringList arguments;
     for (const auto& field : m_fields) {
-        if (field->argument.isEmpty()) continue;
+        const bool positional = field->pass == QStringLiteral("positional");
+        if (field->argument.isEmpty() && !positional) continue;
         if (field->type == QStringLiteral("bool")) {
             const bool enabled = field->boolean && field->boolean->isChecked();
             if (field->pass == QStringLiteral("flag")) {
@@ -662,7 +667,10 @@ QStringList ExternalTriggerPanel::parameterArguments() const
         else if (field->real) value = QString::number(field->real->value(), 'g', 15);
         else if (field->choice) value = field->choice->currentData().toString();
         else if (field->text) value = field->text->text();
-        arguments << field->argument << value;
+        if (!field->omitValue.isUndefined() && value == field->omitValue.toVariant().toString())
+            continue;
+        if (!positional) arguments << field->argument;
+        arguments << value;
     }
     return arguments;
 }

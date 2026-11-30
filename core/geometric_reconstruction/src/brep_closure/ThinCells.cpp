@@ -288,7 +288,13 @@ std::optional<ThinCellRepair> repairThinCell(const CuttingGeometry& geometry, co
         }
         if (repaired.IsNull()) continue;
         ThinCellRepair result{geometry, {first, second}, cell.volumeMm3};
-        result.geometry.faces[first - 1] = {repaired, Kind::Plane, a.patchId, b.patchId};
+        std::shared_ptr<const ContourMembership> contour;
+        if (a.contour && b.contour) {
+            contour = std::make_shared<const ContourMembership>([a = a.contour, b = b.contour](Vec3 p) {
+                return (*a)(p) || (*b)(p);
+            });
+        }
+        result.geometry.faces[first - 1] = {repaired, Kind::Plane, a.patchId, b.patchId, std::move(contour)};
         result.geometry.faces.erase(result.geometry.faces.begin() + (second - 1));
         return result;
     }

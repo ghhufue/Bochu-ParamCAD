@@ -11,6 +11,7 @@
 
 #include <sstream>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace reconstruction::detail::closure {
 
@@ -18,6 +19,7 @@ using namespace math3;
 using modeling::Vec3;
 using spatial::KdTree;
 using PointIndex = std::unordered_map<PointId, const PointSample*>;
+using ContourMembership = std::function<bool(Vec3)>;
 
 inline gp_Pnt point(Vec3 p) { return {p.x, p.y, p.z}; }
 inline gp_Dir direction(Vec3 p) { return {p.x, p.y, p.z}; }
@@ -41,10 +43,25 @@ struct CuttingGeometry {
         BrepCuttingFace::Kind kind;
         std::optional<PatchId> patchId;
         std::optional<PatchId> mergedPatchId;
+        std::shared_ptr<const ContourMembership> contour;
     };
     std::vector<Face> faces;
     std::vector<TopoDS_Shape> holeTools;
 };
+
+struct PlanarBoundaryFaces {
+    std::vector<CuttingGeometry::Face> faces;
+    std::unordered_set<PatchId> coveredPatches;
+    std::size_t confirmedCount = 0;
+};
+
+bool makePlanarBoundaryFaces(const std::vector<BrepPlanarBoundary>& boundaries, const SurfaceAnalysisResult& analysis,
+    const PointIndex& samples, const PointStore& observations, double tolerance, PlanarBoundaryFaces& output,
+    std::string& error, const std::function<bool()>& cancelled);
+TopoDS_Solid sewPlanarBoundaryFaces(PlanarBoundaryFaces& boundaries, double tolerance, BrepInspectionAttempt& attempt,
+    std::string& error, const std::function<bool()>& cancelled);
+bool preservesPlanarBoundaries(const TopoDS_Solid& solid, const PlanarBoundaryFaces& boundaries,
+    double tolerance, std::string& error, const std::function<bool()>& cancelled);
 
 bool supportedAnalyticPatch(const PrimitiveEvidence& evidence, const std::vector<PointId>& ids,
                             const PointIndex& samples);

@@ -73,7 +73,8 @@ struct DocumentPage {
 
 }  // namespace
 
-void showHyperparameterSettings(QWidget* parent,const std::function<void()>& analysisSettingsChanged)
+void showHyperparameterSettings(QWidget* parent, const std::function<void()>& analysisSettingsChanged,
+                                const std::function<void()>& captureSettingsChanged)
 {
     if (auto* existing = parent->findChild<QDialog*>(QStringLiteral("hyperparameterSettingsDialog"))) {
         existing->show();
@@ -190,9 +191,10 @@ void showHyperparameterSettings(QWidget* parent,const std::function<void()>& ana
     layout->addWidget(buttons);
     QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
     QObject::connect(buttons, &QDialogButtonBox::accepted, dialog,
-                     [dialog, pageModel,analysisSettingsChanged] {
+                     [dialog, pageModel, analysisSettingsChanged, captureSettingsChanged] {
                          std::vector<std::pair<QString, QByteArray>> pending;
                          bool analysisChanged=false;
+                         bool captureChanged = false;
                          try {
                              for (auto& page : *pageModel) {
                                  bool dirty = false;
@@ -204,6 +206,7 @@ void showHyperparameterSettings(QWidget* parent,const std::function<void()>& ana
                                  page.document->validate();
                                  if (!dirty) continue;
                                  analysisChanged|=page.document->id()=="analysis";
+                                 captureChanged |= page.document->id() == "capture";
                                  pending.emplace_back(page.path,
                                      QByteArray::fromStdString(page.document->serialize()));
                              }
@@ -228,6 +231,7 @@ void showHyperparameterSettings(QWidget* parent,const std::function<void()>& ana
                          }
                          dialog->accept();
                          if(analysisChanged && analysisSettingsChanged)analysisSettingsChanged();
+                         if (captureChanged && captureSettingsChanged) captureSettingsChanged();
                      });
     dialog->show();
 }

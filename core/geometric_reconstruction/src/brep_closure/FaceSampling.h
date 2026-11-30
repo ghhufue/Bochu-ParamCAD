@@ -21,10 +21,12 @@ inline double radicalInverse(std::size_t index, std::size_t base) {
 struct FaceSamples {
     std::size_t count = 0;
     std::size_t supported = 0;
+    std::size_t supportedInsideContour = 0;
 };
 
 inline FaceSamples sampleFaceSupport(const TopoDS_Face& face, const PointStore& points, const KdTree& tree,
-    double spacing, double tolerance, std::size_t minSamples, std::size_t maxSamples) {
+    double spacing, double tolerance, std::size_t minSamples, std::size_t maxSamples,
+    const ContourMembership& insideContour = {}) {
     BRepMesh_IncrementalMesh mesh(face, std::max(.5 * tolerance, .12 * spacing), false, .25, false);
     TopLoc_Location location;
     const auto triangles = BRep_Tool::Triangulation(face, location);
@@ -49,7 +51,7 @@ inline FaceSamples sampleFaceSupport(const TopoDS_Face& face, const PointStore& 
     const auto count = static_cast<std::size_t>(std::clamp(totalArea / (spacing * spacing),
         static_cast<double>(minSamples), static_cast<double>(maxSamples)));
     std::size_t triangle = 0;
-    std::size_t supported = 0;
+    FaceSamples result{count};
     for (std::size_t i = 0; i < count; ++i) {
         const double area = totalArea * (i + .5) / count;
         while (samples[triangle].endArea < area) ++triangle;
@@ -63,12 +65,13 @@ inline FaceSamples sampleFaceSupport(const TopoDS_Face& face, const PointStore& 
             const auto normal = sampleNormal(sample);
             if (std::abs(dot(subtract(sample.position, p), t.normal)) <= normalOffset &&
                 (!normal || std::abs(dot(*normal, t.normal)) > .72)) {
-                ++supported;
+                ++result.supported;
+                if (insideContour && insideContour(p)) ++result.supportedInsideContour;
                 break;
             }
         }
     }
-    return {count, supported};
+    return result;
 }
 
 } // namespace reconstruction::detail::closure

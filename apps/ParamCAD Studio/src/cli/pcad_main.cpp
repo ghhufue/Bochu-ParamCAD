@@ -86,7 +86,7 @@ void help(const QString& command={}) {
     if(command=="reconstruct cad")std::cout<<"Offline: --in PLY --output NEW_DIR [--unit mm|m] [--tolerance-mm N] [--parallel-bop] [--partition-holes]\n"
         "Legacy offline modes: --parametric or --legacy-assembly [--config FILE] [--set key=value] [--path MODE]\n"
         "Online: [--in PLY] [--parametric]; uses the current document and UI settings.\n";
-    if(command=="reconstruct cloud")std::cout<<"--images DIR --output ROOT [--engine auto|colmap|structured_light] [--dense] [--matcher exhaustive|sequential] [--voxel-size-mm 0.2] [--min-contrast 8] [--no-camera-info]\n";
+    if(command=="reconstruct cloud")std::cout<<"--images DIR --output ROOT [--engine auto|colmap|structured_light] [--dense] [--matcher exhaustive|sequential] [--voxel-size-mm MM (default 0)] [--min-contrast 8] [--no-camera-info]\n";
     if(command=="inspect")std::cout<<"--bundle DIR list [--filter TEXT] [--kind TYPE] [--limit 20] [--offset 0]\n--bundle DIR show (--id ID|--name NAME) [--group]\n--bundle DIR analyze (--id ID|--name NAME)\n--bundle DIR explain (--id ID|--name NAME)\n--bundle DIR compare --ids ID,ID\n--bundle DIR points (--id ID|--name NAME) [--limit 10]\n--bundle DIR verify [--full]\n--bundle DIR manifest\n";
     if(command=="studio")std::cout<<"[--exe FILE] [--dry-run]\n";
     if(command=="capture views")std::cout<<"--in MODEL.step --output NEW_DIR [--texture IMAGE]\n";

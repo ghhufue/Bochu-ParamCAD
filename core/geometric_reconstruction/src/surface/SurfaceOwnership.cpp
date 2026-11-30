@@ -5,6 +5,7 @@
 #include "common/spatial/KdTree.h"
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <set>
@@ -28,6 +29,50 @@ struct SupportIndex {
         return nearest.empty()?INFINITY:nearest.front().first;
     }
 };
+
+bool cylinderExplainsPlane(const PrimitiveEvidence& plane, const PrimitiveEvidence& cylinder,
+    const std::unordered_set<PointId>& planeIds, const std::unordered_set<PointId>& cylinderIds,
+    const PointLookup& points, double tolerance)
+{
+    if (cylinderIds.size() < planeIds.size() * .9) return false;
+    std::size_t shared = 0;
+    double planeError = 0, cylinderError = 0;
+    for (const auto id : planeIds) {
+        if (!cylinderIds.count(id)) continue;
+        const auto position = points.at(id)->position;
+        planeError += surfaceResidual(plane, position);
+        cylinderError += surfaceResidual(cylinder, position);
+        ++shared;
+    }
+    // Nearby true planes can overlap a cylinder at a tangent or an edge.
+    // Drop the plane priority only when one validated cylinder explains
+    // nearly the whole strip with a materially better fit.
+    return shared >= planeIds.size() * .9 && cylinderError < .5 * planeError &&
+        planeError - cylinderError > .05 * tolerance * shared;
+}
+
+void setCylinderExtent(CylinderEvidence& cylinder, const SurfaceSupportDecision& decision,
+    const PointLookup& points, std::size_t sourceCount)
+{
+    const auto axis = normalized(cylinder.cylinder.axisDirection);
+    cylinder.axialMinimum = INFINITY;
+    cylinder.axialMaximum = -INFINITY;
+    cylinder.maxAbsoluteResidual = 0;
+    double residualSum = 0;
+    for (const auto id : cylinder.supportPointIds) {
+        const auto position = points.at(id)->position;
+        const auto offset = subtract(position, cylinder.cylinder.axisPoint);
+        const double axial = dot(offset, axis);
+        const double residual = std::abs(length(subtract(offset, scale(axis, axial))) - cylinder.cylinder.radius);
+        cylinder.axialMinimum = std::min(cylinder.axialMinimum, axial);
+        cylinder.axialMaximum = std::max(cylinder.axialMaximum, axial);
+        cylinder.maxAbsoluteResidual = std::max(cylinder.maxAbsoluteResidual, residual);
+        residualSum += residual;
+    }
+    cylinder.meanAbsoluteResidual = residualSum / cylinder.supportPointIds.size();
+    cylinder.coverage = double(cylinder.supportPointIds.size()) / sourceCount;
+    cylinder.angularCoverage = decision.angularSpanRadians / (2 * std::acos(-1.));
+}
 
 bool planeNormalCompatible(const PointSample& sample, Vec planeNormal, Vec material) {
     if (!sample.normal || sample.confidence<.5 ||
@@ -256,12 +301,27 @@ WorkResult resolve(const PointStore& source,const SurfaceAnalysisResult& display
     std::vector<std::unique_ptr<SupportIndex>> supports;
     std::vector<std::unordered_set<PointId>> planeMembers(detection.evidence.size());
     std::vector<std::unordered_set<PointId>> sphereMembers(detection.evidence.size());
+    std::map<std::size_t, std::unordered_set<PointId>> cylinderMembers;
+    const bool enforce = analysisOptions.supportValidation.mode == SupportValidationMode::Enforce;
     for (size_t j = 0; j < detection.evidence.size(); ++j) {
         if (const auto* plane = std::get_if<PlaneEvidence>(&detection.evidence[j]))
             planeMembers[j].insert(plane->supportPointIds.begin(), plane->supportPointIds.end());
-        if (analysisOptions.supportValidation.mode == SupportValidationMode::Enforce) {
+        if (enforce) {
             if (const auto* sphere = std::get_if<SphereEvidence>(&detection.evidence[j]))
                 sphereMembers[j].insert(sphere->supportPointIds.begin(), sphere->supportPointIds.end());
+            if (const auto* cylinder = std::get_if<CylinderEvidence>(&detection.evidence[j]))
+                cylinderMembers.try_emplace(j, cylinder->supportPointIds.begin(), cylinder->supportPointIds.end());
+        }
+    }
+    std::vector<bool> tangentPlane(detection.evidence.size());
+    for (std::size_t j = 0; j < planeMembers.size(); ++j) {
+        if (planeMembers[j].empty()) continue;
+        for (const auto& [k, members] : cylinderMembers) {
+            if (cylinderExplainsPlane(detection.evidence[j], detection.evidence[k],
+                    planeMembers[j], members, positionById, distanceTolerance)) {
+                tangentPlane[j] = true;
+                break;
+            }
         }
     }
     // Protect supported broad planes as regions before per-point residual competition.
@@ -275,7 +335,7 @@ WorkResult resolve(const PointStore& source,const SurfaceAnalysisResult& display
         for(auto id:validation.reference.patchIds)for(const auto& d:validation.decisions)if(d.patchId==id)areas.push_back(d.area);
         std::sort(areas.begin(),areas.end());
         if (!areas.empty()) areaFloor=areas[areas.size()/2]*analysisOptions.supportValidation.planePreferenceMinReferenceAreaFraction;
-        for(size_t j=0;j<detection.evidence.size();++j)if(!planeMembers[j].empty()) {
+        for(size_t j=0;j<detection.evidence.size();++j)if(!planeMembers[j].empty() && !tangentPlane[j]) {
             const auto surfaceId=displayAnalysis.patches[j].surfaceId;
             if(!surfaceId || surfaceId>displayAnalysis.supportProposalIds.size())continue;
             const auto origin=surfaceId;
@@ -307,12 +367,13 @@ WorkResult resolve(const PointStore& source,const SurfaceAnalysisResult& display
     // Retain typed evidence in the core, but resolve equivalent regions before
     // assigning individual points. A complete plane must not lose its interior
     // to smaller coplanar or curved alternatives with slightly lower residuals.
-    std::vector<bool> redundant(detection.evidence.size());
+    auto redundant = tangentPlane;
     for(size_t j=0;j<detection.evidence.size();++j) {
+        if (redundant[j]) continue;
         const auto& ids=std::visit([](const auto& s)->const std::vector<reconstruction::PointId>& {return s.supportPointIds;},detection.evidence[j]);
         for(size_t k=0;k<planeMembers.size();++k) {
             const auto& plane=planeMembers[k];
-            if(k==j || plane.empty() || ids.empty() || plane.size()<ids.size()) continue;
+            if(k==j || tangentPlane[k] || plane.empty() || ids.empty() || plane.size()<ids.size()) continue;
             if(!planeMembers[j].empty()) {
                 if(plane.size()==ids.size() && k>j) continue;
                 const auto a=std::get<reconstruction::PlaneEvidence>(detection.evidence[j]).plane.normal;
@@ -511,17 +572,41 @@ WorkResult resolve(const PointStore& source,const SurfaceAnalysisResult& display
             beforeReassignment?&*beforeReassignment:nullptr,options,fitTolerance,analysisOptions.supportValidation,
             areaFloor,cancelled,finalReport,accepted);
         for(auto& d:finalReport.decisions)if(d.verdict!=reconstruction::SupportVerdict::Accepted)d.reasons.emplace_back("FinalSupportLost");
-        result.finalSupportValidation=finalReport;
-        for(const auto& evidence:accepted)
-            result.assignedPoints+=std::visit([](const auto& e){return e.supportPointIds.size();},evidence);
-        result.surfaces=accepted;
+        result.finalSupportValidation=std::move(finalReport);
         result.sourceRecoveryProposalIds.reserve(accepted.size());
+        const auto publish = [&](PrimitiveEvidence evidence, SurfaceId sourceProposal, PatchId patch) {
+            result.assignedPoints += std::visit([](const auto& e) { return e.supportPointIds.size(); }, evidence);
+            result.surfaces.push_back(std::move(evidence));
+            result.sourceRecoveryProposalIds.push_back(sourceProposal);
+            result.validatedPatchIds.push_back(patch);
+        };
+        std::map<SurfaceId, std::vector<const SurfaceSupportDecision*>> cylinderPatches;
+        for (const auto& decision : result.finalSupportValidation.decisions) {
+            if (decision.verdict == SupportVerdict::Accepted && decision.kind == PrimitiveKind::Cylinder)
+                cylinderPatches[decision.proposalId].push_back(&decision);
+        }
         for(size_t i=0;i<accepted.size();++i) {
             const auto patchIndex=acceptedToDetection[i];
-            if(patchIndex>=displayAnalysis.patches.size()) {result.sourceRecoveryProposalIds.push_back(0);continue;}
-            const auto surfaceId=displayAnalysis.patches[patchIndex].surfaceId;
-            result.sourceRecoveryProposalIds.push_back(surfaceId && surfaceId<=displayAnalysis.supportProposalIds.size()
-                ? displayAnalysis.supportProposalIds[static_cast<size_t>(surfaceId-1)] : 0);
+            const SurfaceId sourceProposal = patchIndex < detectionRecoveryProposals.size()
+                ? detectionRecoveryProposals[patchIndex] : 0;
+            auto* cylinder = std::get_if<CylinderEvidence>(&accepted[i]);
+            if (!cylinder || !cylinderPatches.count(cylinder->id)) {
+                publish(std::move(accepted[i]), sourceProposal, 0);
+                continue;
+            }
+            // Validation can split one equation into several supported chart
+            // domains even after the initial spatial indexing.
+            std::sort(cylinder->supportPointIds.begin(), cylinder->supportPointIds.end());
+            for (const auto* decision : cylinderPatches.at(cylinder->id)) {
+                CylinderEvidence component = *cylinder;
+                component.supportPointIds.clear();
+                std::set_intersection(cylinder->supportPointIds.begin(), cylinder->supportPointIds.end(),
+                    decision->supportPointIds.begin(), decision->supportPointIds.end(),
+                    std::back_inserter(component.supportPointIds));
+                if (component.supportPointIds.empty()) continue;
+                setCylinderExtent(component, *decision, positionById, source.size());
+                publish(std::move(component), sourceProposal, decision->patchId);
+            }
         }
         // Final unique ownership has a different validation scope than the processed cache.
         // Force a fresh CAD analysis if publication removed any source-accepted patch.

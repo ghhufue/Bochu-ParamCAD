@@ -37,9 +37,6 @@ public:
     void setBusy(bool busy);
     void setProgress(int value, int maximum);
 
-    // Voxel downsampling reuses the same fusion spacing as a reconstruction and
-    // is exposed below the reconstruction controls.
-    double downsampleSpacing() const;
     void setDownsampleScales(const QVector<double>& scales, double currentSpacing);
     void setDownsampleStatus(const QString& text);
     void setDownsampleAvailable(bool available);
@@ -56,6 +53,7 @@ private:
     void browseForOutput();
     void useLatestCapture();
     void startReconstruction();
+    double downsampleSpacing() const;
     void updateBackendControls();
     QString latestCaptureDirectory() const;
 

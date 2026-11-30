@@ -58,7 +58,7 @@ class Options:
     saturation: float = 254.0
     min_angle_deg: float = .5
     max_reprojection_px: float = 1.5
-    voxel_size_mm: float = .2
+    voxel_size_mm: float = 0.0
 
 
 def write_json(path: Path, value: dict) -> None:
@@ -78,8 +78,10 @@ def write_ply(path: Path, points: np.ndarray, normals: np.ndarray | None = None)
                       "property double z\n" +
                       ("property double nx\nproperty double ny\nproperty double nz\n"
                        if normals is not None else "") + "end_header\n").encode("ascii"))
-        rows = points if normals is None else np.column_stack((points, normals))
-        stream.write(np.asarray(rows, dtype="<f8").tobytes())
+        for start in range(0, len(points), 100000):
+            batch = slice(start, start + 100000)
+            rows = points[batch] if normals is None else np.column_stack((points[batch], normals[batch]))
+            stream.write(np.asarray(rows, dtype="<f8").tobytes())
     os.replace(temporary, path)
 
 
@@ -136,8 +138,9 @@ def reconstruct(capture_path: str | Path, output: str | Path, *, options: Option
         values = np.array(list(asdict(settings).values()))
         if not np.isfinite(values).all() or not (0 < settings.min_contrast < settings.saturation <= 255
                 and 0 < settings.min_angle_deg < 90 and settings.max_reprojection_px > 0
-                and settings.voxel_size_mm > 0):
+                and settings.voxel_size_mm >= 0):
             raise StructuredLightError("invalid reconstruction options")
+        fuse_voxels = settings.voxel_size_mm > 0
         state.update(capture=str(capture.path), capture_sha256=sha256(capture.path),
                      rendering=capture.manifest.get("rendering", {}))
         timings["validate"] = time.monotonic() - started
@@ -190,10 +193,10 @@ def reconstruct(capture_path: str | Path, output: str | Path, *, options: Option
                 mask[ys, xs] = 1
                 point_image[ys, xs] = points[valid]
                 station_points.append(points[valid])
-                station_weights.append(confidence[ys, xs] * quality["angle_weight"][valid])
+                if fuse_voxels:
+                    station_weights.append(confidence[ys, xs] * quality["angle_weight"][valid])
                 errors.extend(quality["reprojection_error"][valid].tolist())
             points = np.concatenate(station_points) if station_points else np.empty((0, 3))
-            weights = np.concatenate(station_weights) if station_weights else np.empty(0)
             normal_image = oriented_normals(point_image, station.camera.to_world[:3, 3], check_cancel=check_cancel)
             # Triangulation chunks preserve the row-major decoded pixel order.
             normals = normal_image[mask.astype(bool)]
@@ -209,7 +212,8 @@ def reconstruct(capture_path: str | Path, output: str | Path, *, options: Option
                 status="complete" if len(points) else "no_valid_points")
             station_reports.append(report)
             all_points.append(points)
-            all_weights.append(weights)
+            if fuse_voxels:
+                all_weights.append(np.concatenate(station_weights) if station_weights else np.empty(0))
             all_normals.append(normals)
             publish("log", message=f"{station.id}: {len(points)} valid points / {len(xx)} decoded pixels")
             publish("progress", stage="triangulate", station=station.id, completed=index + 1, total=total)
@@ -217,8 +221,15 @@ def reconstruct(capture_path: str | Path, output: str | Path, *, options: Option
         check_cancel()
         stage_started = time.monotonic()
         publish("progress", stage="fuse", completed=0, total=1)
-        points, counts, normals = voxel_downsample(np.concatenate(all_points), np.concatenate(all_weights),
-                                                   settings.voxel_size_mm, np.concatenate(all_normals))
+        points = np.concatenate(all_points)
+        normals = np.concatenate(all_normals)
+        all_points.clear()
+        all_normals.clear()
+        if fuse_voxels:
+            points, counts, normals = voxel_downsample(points, np.concatenate(all_weights),
+                                                       settings.voxel_size_mm, normals)
+        else:
+            counts = np.ones(len(points), dtype=np.int64)
         if len(points) == 0:
             raise StructuredLightError("no valid points; inspect contrast, exposure, visibility and calibration")
         timings["fuse"] = time.monotonic() - stage_started

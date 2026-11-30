@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#include <utility>
 
 namespace capture {
 namespace {
@@ -17,7 +18,7 @@ Matrix4 lookAt(const V& position,const V& target,const V& up) {
             r[2],d[2],f[2],position[2],0,0,0,1};
 }
 
-RenderJob planScan(const Geometry& geometry,const ScanOptions& options,
+RenderJob planScan(Geometry geometry,const ScanOptions& options,
                    const QString& directory,const Matrix4* singleCameraPose) {
     if(geometry.positions.empty() || options.stationCount<1 || options.stationCount>256
         || !std::isfinite(options.lightIntensity) || options.lightIntensity<=0
@@ -32,7 +33,7 @@ RenderJob planScan(const Geometry& geometry,const ScanOptions& options,
     const double radians=options.fieldOfViewDegrees*3.14159265358979323846/180;
     const double distance=options.distance>0?options.distance:diagonal/(1.4*std::tan(radians/2));
     const double baseline=options.baseline>0?options.baseline:.2*diagonal;
-    RenderJob job;job.geometry=geometry;job.material=options.material;
+    RenderJob job;job.geometry=std::move(geometry);job.material=options.material;
     job.directory=directory;job.id=QFileInfo(directory).fileName();
     job.camera.width=options.cameraWidth;job.camera.height=options.cameraHeight;
     const double cf=options.cameraHeight/(2*std::tan(radians/2));

@@ -2,6 +2,10 @@
   "schema": "paramcad.external-triggers",
   "version": 1,
   "triggers": {
+    "sampleStepClouds": {
+      "script": "validation/tests/utils/step_sampling.py",
+      "parameterDirectory": "validation/tests/utils/step_sampling_parameters"
+    },
     "buildBoundaryFittingDataset": {
       "script": "validation/tests/boundary_fitting/dataset/build.py",
       "parameterDirectory": "validation/tests/boundary_fitting/dataset/parameters",

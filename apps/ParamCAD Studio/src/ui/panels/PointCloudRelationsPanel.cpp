@@ -364,6 +364,12 @@ PointCloudRelationsPanel::PointCloudRelationsPanel(QWidget* parent) : QWidget(pa
     fitButtons->addWidget(m_fitContour);
     fitButtons->addWidget(m_createContourSketch);
     contourLayout->addLayout(fitButtons);
+    m_confirmContour = new QPushButton(tr("用于闭合 B-Rep"), m_contourControls);
+    m_confirmContour->setObjectName("confirmCloudContourForBrep");
+    m_confirmContour->setCheckable(true);
+    m_confirmContour->setEnabled(false);
+    connect(m_confirmContour, &QPushButton::clicked, this, &PointCloudRelationsPanel::contourConfirmationChanged);
+    contourLayout->addWidget(m_confirmContour);
     m_contourStatus = new QLabel(m_contourControls);
     m_contourStatus->setObjectName("cloudContourStatus");
     m_contourStatus->setWordWrap(true);
@@ -559,6 +565,7 @@ void PointCloudRelationsPanel::clearBoundaryInspection()
     m_boundaryActive = false;
     for (auto* layer : m_boundaryLayers) layer->setEnabled(false);
     m_contourControls->hide();
+    setContourConfirmed(false);
     m_closeBoundary->setEnabled(false);
     if (m_junctionPanel) m_boundaryPage->setCurrentWidget(m_junctionPanel);
 }
@@ -584,8 +591,17 @@ void PointCloudRelationsPanel::setContourFitState(bool busy, bool ready, const Q
     m_contourOptions->setEnabled(!busy);
     m_fitContour->setEnabled(m_boundaryActive && !busy);
     m_createContourSketch->setEnabled(m_boundaryActive && !busy && ready);
+    m_confirmContour->setEnabled(m_boundaryActive && !busy && (ready || m_confirmContour->isChecked()));
     m_contourStatus->setText(message);
     m_contourStatus->setVisible(!message.isEmpty());
+}
+
+void PointCloudRelationsPanel::setContourConfirmed(bool confirmed)
+{
+    m_confirmContour->setChecked(confirmed);
+    m_confirmContour->setText(confirmed ? tr("撤销 B-Rep 轮廓确认") : tr("用于闭合 B-Rep"));
+    m_confirmContour->setEnabled(m_boundaryActive && m_contourOptions->isEnabled() &&
+        (confirmed || m_createContourSketch->isEnabled()));
 }
 void PointCloudRelationsPanel::setSourceInfo(const QString& path, const QString& unit)
 {

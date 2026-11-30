@@ -2,9 +2,9 @@
 outline: [2, 3]
 ---
 
-# 点云转参数化模型：五个模块
+# 点云转 CAD：流程与五个模块
 
-从点云到可编辑 CAD，可以按五个问题理解：**点属于哪些面？面应拓展到哪里？这些面构成什么特征？哪些面属于同一个实体？怎样生成可编辑模型？** 下面按这些职责组织现有实现，具体接口和阈值放在对应模块及算法页。
+点云分析先识别曲面并验证有限面域，再按所选命令生成闭合实体或可编辑特征。下表按五个职责组织识别和建模模块。
 
 对应的本地目录、公开接口和库依赖见[点云转模型的代码边界](/architecture/point-cloud-code-boundaries)。
 
@@ -18,16 +18,20 @@ outline: [2, 3]
 | 4. 多体分组与闭合 | 哪些面属于同一部件？边界能否围成实体？ | 显式 legacy 的部件分组、闭合候选与诊断 | [分组与闭合](/modules/assembly-reconstruction)、[投影回退](/modules/projection-fitting) |
 | 5. 参数化建模与交付 | 如何把候选变成可修改尺寸的 CAD？ | 特征历史、B-Rep、PCAD 工程和 STEP | [参数化建模](/modules/parametric-modeling)、[编辑](/modules/studio)、[保存与导出](/modules/persistence) |
 
-输入准备包含单位确认、采样和法向处理，归在模块1。模块3的默认自动路径是“曲面分析 → SurfaceScene → 实体推断 → 评分选择”；模块4仍保留为显式 legacy 路径，用于离线对照和 `pcad assemble` 独立分析，不再自动触发。
+Studio 的「生成闭合 B-Rep」和原生 CLI 默认重建一个无历史实体。「生成参数化 CAD」或 CLI 的 `--parametric` 会生成可编辑特征。参数化模式下，无模板时通过 `SurfaceScene` 推断候选，有模板时结合模板约束识别。离线 `--legacy-assembly` 显式启用旧装配流程。
 
 ```mermaid
 flowchart TD
     INPUT["点云 + 单位 + 稳定源点 ID"] --> SEG["1 曲面分割<br/>预处理、几何类型拟合、初步拆片"]
     SEG --> SUPPORT["2 曲面拓展与验证<br/>有限域、面密度、曲率展开、几何关系"]
-    SUPPORT --> FEATURE["3 特征与实体识别<br/>场景导出、候选生成"]
-    FEATURE --> SCENE["SurfaceScene v1<br/>方程、有限边界、关系、指纹"]
+    SUPPORT --> CLOSE["闭合 B-Rep<br/>轮廓缝合或空间切分、闭合质检"]
+    CLOSE --> SAVE["保存 PCAD / 导出 STEP"]
+    SUPPORT --> FEATURE["3 参数化特征与实体识别"]
+    FEATURE --> SCENE["无模板：SurfaceScene v1<br/>方程、有限边界、关系、指纹"]
     SCENE --> INFER["实体推断<br/>候选 → 评分 → 组合搜索"]
     INFER --> CAND["通过复验的建模候选"]
+    FEATURE --> TEMPLATE["有模板：引导识别"]
+    TEMPLATE --> CAND
     FEATURE -. "局部支撑不足，按预算补证" .-> SUPPORT
     SUPPORT -. "仅离线 --legacy-assembly" .-> PART["4 旧装配分组与闭合<br/>有限边界、壳闭合、专用轮廓恢复"]
     INPUT -. "同源全量观测" .-> PART
@@ -35,10 +39,10 @@ flowchart TD
     PART -. "仍开放且启用回退" .-> PROJ["二维轮廓与投影程序<br/>试建、评分"]
     PROJ --> CAND
     CAND --> MODEL["5 参数化建模与交付<br/>特征历史、原子提交、B-Rep"]
-    MODEL --> SAVE["编辑参数 / 保存 PCAD / 导出 STEP"]
+    MODEL --> SAVE
 ```
 
-图中的箭头表示可用的数据路径，只有通过对应检查的结果才能继续。默认自动重建只走上方实体推断链；旧装配链仅在离线 CLI 显式启用 `--legacy-assembly` 时运行，失败不会自动回退。开放部件和未解释点保留在诊断中。
+闭合重建的操作、确认轮廓和质检见[闭合 B-Rep 重建与检查](/modules/closed-brep)。参数化和 legacy 分支的候选通过复验与建模后才进入工程。
 
 ## 1. 曲面分割：先确定几何类型
 
@@ -88,7 +92,7 @@ flowchart TD
 
 每条路径都有自己的条件。“短圆柱不通过贯穿孔检查”只表示它不能按通孔发布，不能直接把它确认为盲孔。二维面域中的空白或孔环也需要壁、开口、材料等证据，才能变成实体上的切除特征。
 
-上表的实体判定由 `SurfaceScene` 默认路径共享已验证曲面证据，不重新检测曲面。`inferSolids()` 可生成观测闭合平面壳、平行端盖拉伸与孔切除，以及完整独立球、带端面圆柱、圆锥/圆台和圆环面候选；所有候选使用统一 B-Rep 评分和歧义判定。模板路径仍提供局部拟合和组合特征识别。详细流程见[表面场景与实体推断](/algorithms/solid-inference)。
+参数化重建的 `SurfaceScene` 分支复用已验证的曲面证据。`inferSolids()` 可生成观测闭合平面壳、平行端盖拉伸与孔切除，以及完整独立球、带端面圆柱、圆锥/圆台和圆环面候选，统一进行 B-Rep 评分和歧义判定。模板路径提供局部拟合和组合特征识别。详细流程见[表面场景与实体推断](/algorithms/solid-inference)。
 
 人工模板给出指定类型的约束，仍须经过观测和边界复验。孔、槽也可能在离线 legacy 装配或投影路径中恢复；模块号不表示所有特征都由一个识别器产出。
 
@@ -123,9 +127,10 @@ flowchart TD
 | 点的单位不对、法向缺失、几何类型漏检 | 1. 曲面分割与输入处理 |
 | 大面被截成条、跨空白连接、浅球冠误识别 | 2. 曲面拓展与验证 |
 | 已有圆柱面，但没有孔或凸台特征 | 3. 特征与实体识别、实体推断 |
-| 面片很多，却分不出部件或无法闭合 | 4. legacy 装配分组与闭合（离线显式启用） |
+| 需要定位开边、切分失败或支撑不足 | [闭合 B-Rep 重建与检查](/modules/closed-brep) |
+| 需要识别多个部件 | 4. legacy 装配分组与闭合（离线显式启用） |
 | 识别有候选，但没有新实体、无法改参数或保存 | 5. 参数化建模与交付 |
 
-桌面的“识别表面”主要发布模块1、2的面片结果；默认“重建 CAD”组织分割、验证、场景导出、实体推断和建模，不要求先手动点击识别表面，也不自动进入旧装配。操作入口见[快速上手](/getting-started/first-reconstruction)。
+「识别曲面与关系」可先发布模块 1、2 的面片，供交互检查。直接运行闭合或参数化重建也会准备所需证据。操作入口见[快速上手](/getting-started/first-reconstruction)。
 
 排查时可导出[分析包](/validation/analysis-export)查看原始观测、面片参数、有限网格和支撑验证报告。修改阈值前先确认失败属于哪一层，再查看[超参数配置](/development/configuration)。

@@ -1,5 +1,7 @@
 #include "app/MainWindow.h"
+#include "app/CadReconstructionTask.h"
 #include "app/ModelingController.h"
+#include "app/PointCloudWorkspaceController.h"
 #include "app/ProjectController.h"
 #include "ui/panels/PointCloudPanel.h"
 #include "ui/panels/PointCloudRelationsPanel.h"
@@ -7,6 +9,15 @@
 #include "ui/viewport/VTKViewer.h"
 #include "SurfaceMeshMetrics.h"
 
+#include <BRepBndLib.hxx>
+#include <BRepAdaptor_Curve.hxx>
+#include <BRepBuilderAPI_MakeVertex.hxx>
+#include <BRepExtrema_DistShapeShape.hxx>
+#include <BRep_Builder.hxx>
+#include <Bnd_Box.hxx>
+#include <TopExp_Explorer.hxx>
+#include <TopoDS.hxx>
+#include <TopoDS_Compound.hxx>
 #include <QApplication>
 #include <QAction>
 #include <QDialog>
@@ -395,19 +406,24 @@ int previewFacePhotos(const QString& cloud, const QString& calibration, const QS
     return 0;
 }
 
+enum class ContourWorkflow { Full, PhotoEvidence, BrepMeters, BrepMillimeters };
+
 void verifyContourWorkflow(MainWindow& window, VTKViewer* viewer,
-                           const QTemporaryDir& temp, bool photoEvidenceOnly = false)
+                           const QTemporaryDir& temp, ContourWorkflow workflow = ContourWorkflow::Full)
 {
+    const bool brepOnly = workflow == ContourWorkflow::BrepMeters || workflow == ContourWorkflow::BrepMillimeters;
+    const bool meters = workflow != ContourWorkflow::BrepMillimeters;
+    const double unit = meters ? .001 : 1.;
     QByteArray points;
     DetectedPointCloudSurface plane;
     plane.surface.geometry = "plane";
     plane.surface.name = "Slotted plate";
-    plane.surface.parameters = {{"normal", QJsonArray{0,0,1}}, {"offset", -.012}};
+    plane.surface.parameters = {{"normal", QJsonArray{0,0,1}}, {"offset", -12 * unit}};
     for (int y = 0; y <= 42; ++y) for (int x = 0; x <= 64; ++x) {
         if ((x-18)*(x-18) + (y-20)*(y-20) < 81 || (x > 30 && x < 36 && y > 27)) continue;
         if (x > 50 && y < 14 && (x-50)*(x-50)+(y-14)*(y-14) > 196) continue;
         plane.points.push_back(static_cast<vtkIdType>(plane.points.size()));
-        points += QStringLiteral("%1 %2 .012\n").arg(x*.001).arg(y*.001).toUtf8();
+        points += QStringLiteral("%1 %2 %3\n").arg(x * unit).arg(y * unit).arg(12 * unit).toUtf8();
     }
     QFile ply(temp.filePath("slotted-plate.ply"));
     require(ply.open(QIODevice::WriteOnly), "write slotted plate source");
@@ -416,15 +432,15 @@ void verifyContourWorkflow(MainWindow& window, VTKViewer* viewer,
     ply.close();
     QFile sidecar(temp.filePath("slotted-plate.json"));
     require(sidecar.open(QIODevice::WriteOnly), "write metre units");
-    sidecar.write(R"({"unit":"m"})");
+    sidecar.write(meters ? R"({"unit":"m"})" : R"({"unit":"mm"})");
     sidecar.close();
     auto* document = viewer->pointCloudDocument();
     QString error;
     require(document->load(ply.fileName(), error), qPrintable(error));
     document->addSurfaces({plane});
-    require(document->selection().regions().size() == 1 && document->sourceUnit() == "m",
+    require(document->selection().regions().size() == 1 && document->sourceUnit() == (meters ? "m" : "mm"),
             "fitted metric plane is available to boundary inspection");
-    if (photoEvidenceOnly) {
+    if (workflow == ContourWorkflow::PhotoEvidence) {
         verifyPreparedFacePhotos(window, document, temp);
         return;
     }
@@ -436,17 +452,19 @@ void verifyContourWorkflow(MainWindow& window, VTKViewer* viewer,
     require(planes && planes->count() == 1 && inspect, "the shared page lists the fitted plane");
     planes->setCurrentRow(0);
     require(inspect->isEnabled(), "a fitted plane can be inspected from the shared list");
-    verifyFacePhotoWorkflow(boundaryPage, document, temp);
+    if (!brepOnly) verifyFacePhotoWorkflow(boundaryPage, document, temp);
     inspect->click();
     require(!planes->isVisible() && boundaryInspectionRenderer(viewer),
             "the inspection controls replace the shared list in the same page");
     auto* fit = window.findChild<QPushButton*>("fitCloudContour");
     auto* create = window.findChild<QPushButton*>("createCloudContourSketch");
+    auto* confirm = window.findChild<QPushButton*>("confirmCloudContourForBrep");
     auto* fitStatus = window.findChild<QLabel*>("cloudContourStatus");
     auto* tolerance = window.findChild<QDoubleSpinBox*>("cloudContourTolerance");
     auto* precision = window.findChild<QComboBox*>("cloudContourPrecision");
     auto* budget = window.findChild<QSpinBox*>("cloudContourEdgeBudget");
-    require(fit && create && fitStatus && tolerance && precision && budget && fit->isEnabled() && !create->isEnabled(),
+    require(fit && create && confirm && fitStatus && tolerance && precision && budget && fit->isEnabled() &&
+            !create->isEnabled() && !confirm->isEnabled(),
             "only explicit fitting is available before preview");
     require(tolerance->suffix().contains("mm") && tolerance->value() >= .9,
             "metre observations expose a millimetre fit tolerance");
@@ -466,6 +484,41 @@ void verifyContourWorkflow(MainWindow& window, VTKViewer* viewer,
     require(create->isEnabled(), qPrintable(fitStatus->text()));
     require(boundaryInspectionRenderer(viewer)->GetActors()->GetNumberOfItems() == 5 && fitStatus->text().contains("P95"),
             "fit overlays the original boundary and publishes diagnostics");
+    if (brepOnly) {
+        require(confirm->isEnabled(), "validated preview can be confirmed for B-Rep");
+        confirm->click();
+        require(confirm->isChecked(), "confirmed preview is selected for reconstruction");
+        confirm->click();
+        require(!confirm->isChecked(), "confirmation can be removed");
+        confirm->click();
+        auto* workspace = window.findChild<PointCloudWorkspaceController*>();
+        auto* reconstruct = window.findChild<QAction*>("reconstructCadAction");
+        require(workspace && reconstruct && reconstruct->isEnabled(), "the normal Studio command can use the confirmed preview");
+        std::optional<reconstruction::ClosedBrepResult> result;
+        QEventLoop loop;
+        const auto connection = QObject::connect(workspace, &PointCloudWorkspaceController::brepInspectionReady,
+            &loop, [&](const CadReconstructionResult& completed, const QString&, bool) {
+                result = completed.closedBrep;
+                loop.quit();
+            });
+        QTimer::singleShot(30000, &loop, &QEventLoop::quit);
+        reconstruct->trigger();
+        if (!result) loop.exec();
+        QObject::disconnect(connection);
+        require(result && !result->attempts.empty() && result->solid.IsNull(),
+            "confirmed planar sheet reaches the reconstruction worker and reports an open shell");
+        const auto& attempt = *result->attempts.front();
+        require(attempt.contourSewing && attempt.contourFaceCount == 1 && attempt.cuttingFaces.size() == 1 &&
+                !attempt.openContourEdges.empty(), "the worker receives the explicitly confirmed finite face");
+        Bnd_Box bounds;
+        BRepBndLib::AddOptimal(attempt.cuttingFaces.front(), bounds, false, false);
+        double x0, y0, z0, x1, y1, z1;
+        bounds.Get(x0, y0, z0, x1, y1, z1);
+        require(x1 - x0 > 60 && x1 - x0 < 65 && y1 - y0 > 40 && y1 - y0 < 44 &&
+                std::abs(z0 - 12) < 1e-5 && std::abs(z1 - 12) < 1e-5,
+            "B-Rep receives the same millimetre dimensions from either source unit");
+        return;
+    }
     auto* circles = window.findChild<QCheckBox*>("cloudContourRecognizeCircles");
     require(circles, "circle recognition control exists");
     circles->setChecked(false);
@@ -713,6 +766,90 @@ int previewBoundaries(const QString& path, const QString& annotations, const QSt
     }
     return 0;
 }
+
+int compareContourClosure(const QString& path, const QString& annotations, int regionId, const QString& output)
+{
+    const auto trial = [&](bool confirmed) {
+        MainWindow window;
+        window.setAttribute(Qt::WA_DontShowOnScreen);
+        window.show();
+        QCoreApplication::processEvents();
+        auto* workspace = window.findChild<PointCloudWorkspaceController*>();
+        auto* panel = window.findChild<PointCloudRelationsPanel*>();
+        auto* document = window.findChild<VTKViewer*>()->pointCloudDocument();
+        QString error;
+        require(document->load(path, error), qPrintable(error));
+        QFile snapshot(annotations);
+        require(snapshot.open(QIODevice::ReadOnly) &&
+            document->restoreAutomaticAnnotations(QJsonDocument::fromJson(snapshot.readAll()).object(), error), qPrintable(error));
+        if (confirmed) {
+            emit panel->boundaryInspectionRequested(regionId);
+            auto* fit = window.findChild<QPushButton*>("fitCloudContour");
+            auto* confirm = window.findChild<QPushButton*>("confirmCloudContourForBrep");
+            auto* status = window.findChild<QLabel*>("cloudContourStatus");
+            require(fit->isEnabled() && boundaryInspectionRenderer(window.findChild<VTKViewer*>()), "open comparison contour");
+            fit->click();
+            waitForAnalysis(status);
+            require(confirm->isEnabled(), qPrintable(status->text()));
+            confirm->click();
+            require(confirm->isChecked(), "confirm fitted boundary for the comparison trial");
+        }
+        std::optional<CadReconstructionResult> result;
+        QEventLoop loop;
+        QObject::connect(workspace, &PointCloudWorkspaceController::brepInspectionReady, &loop,
+            [&](const CadReconstructionResult& completed, const QString&, bool) { result = completed; loop.quit(); });
+        QTimer::singleShot(120000, &loop, &QEventLoop::quit);
+        window.findChild<QAction*>("reconstructCadAction")->trigger();
+        if (!result) loop.exec();
+        require(result && result->closedBrep, "receive B-Rep comparison diagnostics");
+        return *result;
+    };
+    const auto baseline = trial(false);
+    const auto guided = trial(true);
+    const auto& attempted = guided.closedBrep->attempts.front();
+    require(attempted->contourSewing && !attempted->cuttingFaces.empty(), "comparison retains the fitted test boundary");
+    std::size_t inputWires = 0;
+    for (std::size_t i = 0; i < attempted->contourFaceCount; ++i) {
+        for (TopExp_Explorer loops(attempted->cuttingFaces.at(i), TopAbs_WIRE); loops.More(); loops.Next()) ++inputWires;
+    }
+    const auto maximumBoundaryDeviation = [&](const TopoDS_Solid& solid) -> QJsonValue {
+        if (solid.IsNull()) return QJsonValue::Null;
+        BRep_Builder builder;
+        TopoDS_Compound edges;
+        builder.MakeCompound(edges);
+        for (TopExp_Explorer it(solid, TopAbs_EDGE); it.More(); it.Next()) builder.Add(edges, it.Current());
+        BRepExtrema_DistShapeShape distance;
+        distance.LoadS2(edges);
+        double maximum = 0;
+        for (std::size_t i = 0; i < attempted->contourFaceCount; ++i) {
+            for (TopExp_Explorer it(attempted->cuttingFaces.at(i), TopAbs_EDGE); it.More(); it.Next()) {
+                const BRepAdaptor_Curve edge(TopoDS::Edge(it.Current()));
+                for (int j = 0; j <= 16; ++j) {
+                    const auto t = edge.FirstParameter() + (edge.LastParameter() - edge.FirstParameter()) * j / 16.;
+                    distance.LoadS1(BRepBuilderAPI_MakeVertex(edge.Value(t)).Vertex());
+                    if (!distance.Perform()) return QJsonValue::Null;
+                    maximum = std::max(maximum, distance.Value());
+                }
+            }
+        }
+        return maximum;
+    };
+    const auto report = [&](const CadReconstructionResult& result) {
+        return QJsonObject{{"closed", !result.closedBrep->solid.IsNull()}, {"error", result.error},
+            {"maximum_sampled_contour_edge_deviation_mm", maximumBoundaryDeviation(result.closedBrep->solid)},
+            {"brep", closedBrepReport(*result.closedBrep, true)}};
+    };
+    QFile file(output);
+    require(file.open(QIODevice::WriteOnly), "write contour comparison report");
+    const auto json = QJsonDocument(QJsonObject{{"cloud", path}, {"annotations", annotations}, {"patch_id", regionId},
+        {"contour_source", "fitted preview of the annotated scan patch"},
+        {"input_points", qint64(guided.preprocessing.inputPointCount)},
+        {"contour_outer_ring_count", qint64(attempted->contourFaceCount)},
+        {"contour_inner_ring_count", qint64(inputWires - attempted->contourFaceCount)},
+        {"baseline", report(baseline)}, {"confirmed_contour", report(guided)}}).toJson();
+    require(file.write(json) == json.size(), "save contour comparison report");
+    return 0;
+}
 }
 
 int main(int argc, char** argv)
@@ -727,6 +864,9 @@ int main(int argc, char** argv)
             return previewCloud(QString::fromLocal8Bit(argv[2]),QString::fromLocal8Bit(argv[3]));
         if(argc==5 && QString::fromLocal8Bit(argv[1])=="--boundary-preview")
             return previewBoundaries(QString::fromLocal8Bit(argv[2]),QString::fromLocal8Bit(argv[3]),QString::fromLocal8Bit(argv[4]));
+        if (argc == 6 && QString::fromLocal8Bit(argv[1]) == "--compare-contour-brep")
+            return compareContourClosure(QString::fromLocal8Bit(argv[2]), QString::fromLocal8Bit(argv[3]),
+                QString::fromLocal8Bit(argv[4]).toInt(), QString::fromLocal8Bit(argv[5]));
         if(argc==5 && QString::fromLocal8Bit(argv[1])=="--face-photo-preview")
             return previewFacePhotos(QString::fromLocal8Bit(argv[2]),QString::fromLocal8Bit(argv[3]),QString::fromLocal8Bit(argv[4]));
         QTemporaryDir temp;
@@ -736,7 +876,17 @@ int main(int argc, char** argv)
             window.setAttribute(Qt::WA_DontShowOnScreen);
             window.show();
             application.processEvents();
-            verifyContourWorkflow(window, window.findChild<VTKViewer*>(), temp, true);
+            verifyContourWorkflow(window, window.findChild<VTKViewer*>(), temp, ContourWorkflow::PhotoEvidence);
+            return 0;
+        }
+        if (argc == 2 && QString::fromLocal8Bit(argv[1]) == "--confirmed-contour-smoke") {
+            for (const auto workflow : {ContourWorkflow::BrepMeters, ContourWorkflow::BrepMillimeters}) {
+                MainWindow window;
+                window.setAttribute(Qt::WA_DontShowOnScreen);
+                window.show();
+                application.processEvents();
+                verifyContourWorkflow(window, window.findChild<VTKViewer*>(), temp, workflow);
+            }
             return 0;
         }
         QFile ply(temp.filePath("cloud.ply"));

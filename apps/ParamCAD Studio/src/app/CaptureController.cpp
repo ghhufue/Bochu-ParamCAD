@@ -1,4 +1,5 @@
 #include "app/CaptureController.h"
+#include "app/CapturePlan.h"
 
 #include "app/ProjectPaths.h"
 #include "ui/viewport/VTKViewer.h"
@@ -234,45 +235,33 @@ bool CaptureController::captureOrbit(const std::vector<OrbitRing>& rings, double
 
     QString failure;
     int taken = 0;
-    for (const OrbitRing& ring : rings) {
-        const double step = 360.0 / static_cast<double>(ring.count);
-        for (int i = 0; i < ring.count && failure.isEmpty(); ++i) {
-            const double azimuth = step * static_cast<double>(i);
-            const OrbitParameters orbit{distance, azimuth, ring.elevationDeg};
+    for (const auto& view : orbitCaptureViews(rings, distance, base, !stepViewer)) {
+        viewer->applyCamera(view.camera);
 
-            viewer->applyCamera(OrbitCamera::toCamera(orbit, base, !stepViewer));
+        CaptureShot shot;
+        shot.index = firstIndex + taken + 1;
+        shot.groupName = groupName;
+        shot.imageName = QStringLiteral("shot_%1.png").arg(taken, 3, 10, QLatin1Char('0'));
+        shot.azimuthDeg = view.orbit.azimuthDeg;
+        shot.elevationDeg = view.orbit.elevationDeg;
+        shot.distance = view.orbit.distance;
 
-            CaptureShot shot;
-            shot.index = firstIndex + taken + 1;
-            shot.groupName = groupName;
-            shot.imageName = QStringLiteral("shot_%1.png").arg(taken, 3, 10, QLatin1Char('0'));
-            shot.azimuthDeg = azimuth;
-            shot.elevationDeg = ring.elevationDeg;
-            shot.distance = distance;
-
-            const CameraParameters camera = viewer->cameraParameters();
-            shot.camera = camera;
-            if (!viewer->captureImage(directory + QLatin1Char('/') + shot.imageName,
-                                        width, height)
-                || !writeSidecar(directory, shot, camera, size, source)) {
-                failure = tr("拍摄 %1 失败").arg(shot.imageName);
-                break;
-            }
-
-            ++taken;
-            m_shots.push_back(shot);
-            groupShots.push_back(shot);
-            emit shotsChanged();
-            emit progressChanged(tr("正在拍摄 %1/%2").arg(taken).arg(totalCount));
-
-            // Rendering does not pump the event loop, so the progress label and
-            // shot list only repaint if events are flushed here. User input stays
-            // excluded so a click cannot re-enter this loop.
-            QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
-        }
-        if (!failure.isEmpty()) {
+        const CameraParameters camera = viewer->cameraParameters();
+        shot.camera = camera;
+        if (!viewer->captureImage(directory + QLatin1Char('/') + shot.imageName, width, height)
+            || !writeSidecar(directory, shot, camera, size, source)) {
+            failure = tr("拍摄 %1 失败").arg(shot.imageName);
             break;
         }
+
+        ++taken;
+        m_shots.push_back(shot);
+        groupShots.push_back(shot);
+        emit shotsChanged();
+        emit progressChanged(tr("正在拍摄 %1/%2").arg(taken).arg(totalCount));
+
+        // Flush repaints while keeping clicks out of the capture loop.
+        QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
     }
 
     viewer->applyCamera(original);

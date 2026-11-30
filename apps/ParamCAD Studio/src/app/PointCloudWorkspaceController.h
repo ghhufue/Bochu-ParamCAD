@@ -2,11 +2,13 @@
 
 #include "app/WorkspaceController.h"
 #include <modeling/ModelPatch.h>
+#include <reconstruction/brep_closure/ClosedBrepReconstructor.h>
 #include <reconstruction/data/PointStore.h>
 #include <reconstruction/surface/SurfaceAnalysis.h>
 #include <QPointer>
 #include <QStringList>
 #include <QJsonObject>
+#include <map>
 #include <memory>
 
 class QAction;
@@ -88,6 +90,7 @@ private:
     void startContourFit(double tolerance, int maximumEdges, bool recognizeCircles,
                          bool engineering, double maximumLineTolerance, double circleTolerance);
     void createContourSketch();
+    void confirmContourForBrep(bool confirmed);
     void frameImportedCloud(const QString& filePath);
     void reportCloudLoadError(const QString& error);
     void onCadReconstructionFinished(const CadReconstructionResult& result);
@@ -118,6 +121,14 @@ private:
     std::shared_ptr<const ContourPreview> m_contourPreview;
     std::optional<double> m_contourUnitScale;
     quint64 m_contourFitRevision = 0;
+    int m_contourRegionId = 0;
+    quint64 m_contourSurfaceRevision = 0;
+    quint64 m_confirmedContourRevision = 0;
+    struct ConfirmedContour {
+        QJsonObject surfaceParameters;
+        reconstruction::BrepPlanarBoundary boundary;
+    };
+    std::map<int, ConfirmedContour> m_confirmedContours;
     QString m_pendingImport;
     quint64 m_importGeneration = 0;
     CadReconstructionTask* m_cadTask;
@@ -129,6 +140,7 @@ private:
     QPointer<QComboBox> m_projectionMode;
     bool m_startingCad = false;
     bool m_cadOverwriteManual = false;
+    bool m_cadUsedConfirmedContours = false;
     bool m_analyseAfterCad = false;
     bool m_inferAfterCad = false;
     double m_cadPreviewScale = 1;
@@ -138,7 +150,6 @@ private:
     quint64 m_cadBodyRevision = 0;
     modeling::ModelRevision m_cadModelRevision = 0;
     QString m_cadSourcePath;
-    double m_lastDownsampleSpacing = 10.0;
     std::optional<reconstruction::SurfaceAnalysisResult> m_surfaceAnalysis;
     QJsonObject m_surfaceSupportReport;
     QByteArray m_surfaceSupportReportFingerprint;

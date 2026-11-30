@@ -78,6 +78,8 @@ bool finishSolid(TopoDS_Solid& solid, const CuttingGeometry& geometry, double fu
         }
         solid = drilled;
     }
+    // Coplanar contours can specify distinct faces with a shared edge.
+    if (!options.planarBoundaries.empty()) return true;
     ShapeUpgrade_UnifySameDomain unify(solid, true, true, false);
     unify.SetSafeInputMode(true);
     unify.SetLinearTolerance(fuzzy);
@@ -401,17 +403,88 @@ bool reconstructClosedBrep(const PointStore& points, const SurfaceAnalysisResult
                 inspection->observationsMm.push_back(points.points()[i * points.size() / count].position);
             output.inspection = inspection;
         }
+        const auto wall = minimumWallGap(regularized, samples, diagonal);
+        const double fuzzyLimit = std::max(Precision::Confusion(), .1 * wall.distanceMm);
+        const double base = std::min(options.baseFuzzyToleranceFraction * tolerance, diagonal * 1e-4);
+        const double contourTolerance = std::max(Precision::Confusion(), std::min(tolerance, fuzzyLimit));
+        const auto acceptSolid = [&](TopoDS_Solid solid, BrepInspectionAttempt& attempt) {
+            try {
+                output.quality.surfaceCoverage = diagnostics::profileStage("brep.surface_coverage", [&] {
+                    if (&observations == &points)
+                        return measureSurfaceCoverage(solid, points, tree, spacing, tolerance, cancelled);
+                    const KdTree originalTree(observations.points());
+                    return measureSurfaceCoverage(solid, observations, originalTree,
+                        pointSpacing(observations, originalTree, tolerance), tolerance, cancelled);
+                });
+            } catch (const Standard_Failure& failure) {
+                output.diagnostics.push_back(std::string("Surface coverage: ") + failure.what());
+            }
+            if (cancelled && cancelled()) return false;
+            attempt.stage = BrepInspectionAttempt::Stage::Validated;
+            output.preferredAttempt = attempt.number;
+            output.solid = std::move(solid);
+            error.clear();
+            return true;
+        };
+
+        PlanarBoundaryFaces boundaries;
+        auto cuttingOptions = options;
+        if (!options.planarBoundaries.empty()) {
+            if (!makePlanarBoundaryFaces(options.planarBoundaries, regularized, samples, observations,
+                                         tolerance, boundaries, error, cancelled)) return false;
+            auto attempt = std::make_shared<BrepInspectionAttempt>();
+            attempt->number = 1;
+            attempt->contourSewing = true;
+            attempt->contourFaceCount = boundaries.confirmedCount;
+            attempt->fuzzyToleranceMm = contourTolerance;
+            attempt->fuzzyLimitMm = fuzzyLimit;
+            attempt->wallLimitPatches = wall.patches;
+            output.attempts.push_back(attempt);
+            output.preferredAttempt = attempt->number;
+            TopoDS_Solid sewn;
+            bool valid = false;
+            try {
+                sewn = diagnostics::profileStage("brep.contour_sewing", [&] {
+                    return sewPlanarBoundaryFaces(boundaries, contourTolerance, *attempt, error, cancelled);
+                });
+                if (!sewn.IsNull() && !(cancelled && cancelled())) {
+                    attempt->stage = BrepInspectionAttempt::Stage::Finished;
+                    valid = checkSolid(sewn, observations, tolerance, options, output.quality, error, cancelled) &&
+                        preservesPlanarBoundaries(sewn, boundaries, contourTolerance, error, cancelled);
+                }
+            } catch (const Standard_Failure& failure) {
+                error = failure.what();
+            }
+            if (cancelled && cancelled()) return false;
+            for (const auto& face : boundaries.faces) {
+                attempt->cuttingFaceEvidence.push_back({face.kind, face.patchId});
+                if (inspection) attempt->cuttingFaces.push_back(face.shape);
+            }
+            if (valid) return acceptSolid(std::move(sewn), *attempt);
+            attempt->error = error;
+            output.diagnostics.push_back("Contour sewing: " + error);
+            if (cancelled && cancelled()) return false;
+            // Partition with the confirmed faces and observed surfaces. Side
+            // hypotheses that could not form a closed shell are discarded.
+            boundaries.faces.resize(boundaries.confirmedCount);
+            cuttingOptions.separateRegularHoles = false;
+        }
+
         auto geometry = diagnostics::profileStage("brep.cutting_faces", [&] {
-            return makeCuttingGeometry(points, regularized, samples, tree, spacing, tolerance, options, output, cancelled);
+            return makeCuttingGeometry(points, regularized, samples, tree, spacing, tolerance, cuttingOptions, output, cancelled);
         });
         if (cancelled && cancelled()) return false;
+        if (boundaries.confirmedCount) {
+            const auto covered = [&](const auto& face) {
+                return face.kind == BrepCuttingFace::Kind::Plane && face.patchId && boundaries.coveredPatches.count(*face.patchId);
+            };
+            geometry.faces.erase(std::remove_if(geometry.faces.begin(), geometry.faces.end(), covered), geometry.faces.end());
+            geometry.faces.insert(geometry.faces.end(), boundaries.faces.begin(), boundaries.faces.end());
+        }
         if (geometry.faces.empty()) {
             error = "No supported cutting surfaces";
             return false;
         }
-        const auto wall = minimumWallGap(regularized, samples, diagonal);
-        const double fuzzyLimit = std::max(Precision::Confusion(), .1 * wall.distanceMm);
-        const double base = std::min(options.baseFuzzyToleranceFraction * tolerance, diagonal * 1e-4);
         const auto prepareAttempt = [&](const CuttingGeometry& cutters, double fuzzy) {
             auto record = std::make_shared<BrepInspectionAttempt>();
             auto& attempt = *record;
@@ -419,6 +492,7 @@ bool reconstructClosedBrep(const PointStore& points, const SurfaceAnalysisResult
             attempt.fuzzyToleranceMm = fuzzy;
             attempt.fuzzyLimitMm = fuzzyLimit;
             attempt.wallLimitPatches = wall.patches;
+            attempt.contourFaceCount = boundaries.confirmedCount;
             attempt.holeToolCount = cutters.holeTools.size();
             attempt.cuttingFaceEvidence.reserve(cutters.faces.size());
             for (const auto& cutter : cutters.faces) {
@@ -444,7 +518,8 @@ bool reconstructClosedBrep(const PointStore& points, const SurfaceAnalysisResult
                 if (cancelled && cancelled()) return {};
                 if (!solid.IsNull() && finishSolid(solid, cutters, fuzzy, options, error, output.diagnostics, attempt)) {
                     attempt.stage = BrepInspectionAttempt::Stage::Finished;
-                    if (checkSolid(solid, observations, tolerance, options, output.quality, error, cancelled))
+                    if (checkSolid(solid, observations, tolerance, options, output.quality, error, cancelled) &&
+                        (!boundaries.confirmedCount || preservesPlanarBoundaries(solid, boundaries, contourTolerance, error, cancelled)))
                         return solid;
                 }
             } catch (const Standard_Failure& failure) {
@@ -527,25 +602,7 @@ bool reconstructClosedBrep(const PointStore& points, const SurfaceAnalysisResult
                     }
                 }
 
-                if (!solid.IsNull()) {
-                    try {
-                        output.quality.surfaceCoverage = diagnostics::profileStage("brep.surface_coverage", [&] {
-                            if (&observations == &points)
-                                return measureSurfaceCoverage(solid, points, tree, spacing, tolerance, cancelled);
-                            const KdTree originalTree(observations.points());
-                            return measureSurfaceCoverage(solid, observations, originalTree,
-                                pointSpacing(observations, originalTree, tolerance), tolerance, cancelled);
-                        });
-                    } catch (const Standard_Failure& failure) {
-                        output.diagnostics.push_back(std::string("Surface coverage: ") + failure.what());
-                    }
-                    if (cancelled && cancelled()) return false;
-                    attempt->stage = BrepInspectionAttempt::Stage::Validated;
-                    output.preferredAttempt = attempt->number;
-                    output.solid = solid;
-                    error.clear();
-                    return true;
-                }
+                if (!solid.IsNull()) return acceptSolid(std::move(solid), *attempt);
                 if (output.quality.scoredPointCount) break;
             }
             if (geometry.holeTools.empty()) break;

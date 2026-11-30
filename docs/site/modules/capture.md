@@ -1,18 +1,37 @@
 # 虚拟拍摄与相机元数据
 
-本页描述普通单张/环绕拍摄。新增的 Gray Code、相移与多曝光投影拍摄见[编码结构光与投影拍摄](/modules/structured-light)，其采集清单与普通照片分开管理。
+本页介绍 STEP 虚拟照片、拍摄覆盖预览和相机元数据。Gray Code、相移及多曝光采集见[编码结构光与投影拍摄](/modules/structured-light)。
+
+## 桌面拍摄入口
+
+1. 打开「工具 → 拍摄 → 拍摄 STEP…」。在「拍摄对象」点击「选择 STEP…」，模型会在独立视口预览，保留文件里的空间位置。也可用「使用主视图」拍摄当前模型。
+2. 在「拍摄模式」选择「球面拍摄」或「结构光扫描」。两种模式共用输出基础目录、批量拍摄距离和渲染后端。普通照片的输出宽高与「渲染」页同步。
+3. 在「球面拍摄」组点击「拍摄照片」记录当前视角，或点击「拍摄球面视角」执行批量计划。可选「VTK · 客户端预览」或「Mitsuba · 路径追踪」。Mitsuba 还可调节普通照片环境光、采样数与最大光路深度。
+
+「视图截图」可单独保存当前活动视口的 PNG。用于摄影测量或[照片轮廓检查](/modules/photo-contours)时，请选择带有相机清单的拍摄目录。
+
+## 拍摄覆盖预览
+
+在拍摄页选定模型、模式和批量拍摄距离后，展开「拍摄覆盖预览」，点击「计算覆盖」。模型表面按覆盖次数着色，红色表示零覆盖，蓝到绿表示有一个到多个视角能覆盖该区域。面板显示检查的视角数量和零覆盖面积占比。
+
+| 模式 | 估算的计划 | 覆盖条件 |
+| --- | --- | --- |
+| 球面拍摄 | 由 `capture.conf` 提供的球面视角计划 | 表面处于相机视野内且视线无遮挡 |
+| 结构光扫描 | 根据站数、距离、基线和分辨率生成的多站计划 | 同一扫描站的相机能看到表面，且投影器也能照到 |
+
+计算基于模型的三角网格、设备视野和遮挡。纹理是否足够匹配及结构光能否解码，还取决于材质、亮度和实际成像。修改影响覆盖的拍摄条件后可重新计算，也可用「清除预览」关闭叠图。
 
 ## 职责与入口
 
-本模块在 ParamCAD Studio 的 VTK 视口中把 STEP 模型渲染成多视角 PNG，并为每张图片写出相机位姿、视场角、投影方式和输出尺寸等元数据。它不负责图像匹配、COLMAP 重建或点云处理，也不控制真实相机硬件。
+本模块以 VTK 或 Mitsuba 将模型渲染成多视角 PNG，并为每张图写出相机位姿、视场角、投影方式和输出尺寸等元数据。
 
 入口分为三类：
 
-- 交互拍摄由 `CaptureWorkspaceController` 编排。`capturePhoto()` 调用 `CaptureController::captureSingle(width, height)`；`captureOrbit(distance)` 先从 `capture.conf` 读取环计划，再调用 `CaptureController::captureOrbit(rings, distance, width, height)`。
+- 交互拍摄由 `CaptureWorkspaceController` 编排。普通照片可走 VTK 截图或 Mitsuba 离屏渲染，批量视角从 `capture.conf` 读取。
 - `CaptureController` 直接驱动 `VTKViewer`，负责创建时间戳目录、离屏截图、逐张 sidecar 和聚合 manifest。
 - 批量验证由 `ParamCAD Studio.exe --performance-capture <step> --output <dir>` 触发，`ModelViewController::runPerformanceCapture` 导入 STEP、可选投影纹理，按同一套环计划拍摄，并额外生成 `camera_info.json` 与 `capture_report.json`。
 
-交互拍摄与批量验证共用同一套 62 视角计划：默认值定义在 `CapturePlan.h` 的 `sphericalCaptureRings()`，运行时由 `capture.conf` 的 7 个环槽位提供；五条 12 张的纬线环加上正上方、正下方各 1 张，共 62 个视角。
+交互拍摄与批量验证共用球面视角计划。默认由五条各 12 张的纬线环加上正上方、正下方各 1 张组成，共 62 个视角。运行时由 `capture.conf` 的 7 个环槽位提供。
 
 ## 输入与输出
 
@@ -68,9 +87,9 @@ outputs/captures/<时间戳>/
 
 ## 模型定位、多视角采样与相机元数据转换
 
-**模型定位。** `StepModelLoader` 读取 STEP 后调用 `moveCentroidToOrigin()`：有体积的实体按体积质心平移，无封闭体的开放壳按包围盒中心平移。平移只改变位置，尺寸和距离不变；文件原有的装配摆放不会被保留。这样相机始终围绕原点轨道旋转。
+**模型定位。** 性能验证入口将有体积的实体平移到质心原点，开放壳按包围盒中心平移。独立 STEP 拍摄入口使用 `StepModelLoader::Placement::Preserve`，保留源坐标；主视图拍摄沿用当前显示的模型及其位置。
 
-**球面采样。** 默认计划在仰角 `-60°`、`-30°`、`0°`、`30°`、`60°` 上各拍 12 张，步进 `360° / 12 = 30°`，再在 `90°` 和 `-90°` 各拍 1 张，合计 62 张。每台相机都对准居中后的模型原点。`captureOrbit()` 在批量开始前保存当前相机姿态，结束后恢复，用户视口不会被留在最后一个采样位。
+**球面采样。** 默认计划在仰角 `-60°`、`-30°`、`0°`、`30°`、`60°` 上各拍 12 张，方位角步进 30°，再在 `90°` 和 `-90°` 各拍 1 张。独立 STEP 拍摄围绕预览相机的目标点取景，性能验证围绕原点取景。VTK 批量拍摄结束后恢复原相机姿态。
 
 **环配置。** `capture.conf` 的 `ring1` 到 `ring7` 分别提供 `shots` 和 `elevation_deg`；仰角限制在 `-90°` 到 `90°`，张数限制在 0–512，整份配置至少有一个环为正张数。改变环数可以生成自定义环绕，但 schema 固定只有 7 个槽位，超过 7 环需要扩展配置结构。
 
@@ -97,14 +116,11 @@ outputs/captures/<时间戳>/
 | STEP 导入与质心平移 | `apps/ParamCAD Studio/src/io/StepModelLoader.cpp` |
 | 拍摄默认参数 | `apps/ParamCAD Studio/config/capture.conf` |
 
-## 测试与诊断
-
 ## 已知限制
 
 - 拍摄计划固定为 7 个环槽位，默认只能用 `ring1`–`ring7` 表达；超过 7 条纬线需要扩展 `CaptureSettings` 与配置文件 schema。
 - 相机先验只对虚拟拍摄生成。现实照片没有 manifest 或 sidecar，或包含正交投影视角时，客户端会整体放弃 `--camera-info`，由 COLMAP 估计相机。
 - 输出图由渲染窗口拉伸到目标尺寸。旧 sidecar 若没有 `render` 字段，会假定横纵像素为正方形，转换出的两个焦距只能视为近似值。
 - 转换只产生 `PINHOLE` 内参，不建模径向畸变；需要 `OPENCV` 等模型时必须在上游自行提供 `camera_info.json`。
-- STEP 导入会把模型平移到质心原点，原始装配摆放不保留；依赖世界坐标的相机或外部对齐需要重新建立。
 - 桌面端没有相机硬件采集与实时取景，只支持虚拟渲染截图和读取已有图片目录。
 

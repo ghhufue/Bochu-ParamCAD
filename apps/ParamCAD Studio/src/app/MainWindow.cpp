@@ -589,7 +589,8 @@ void MainWindow::createMenus()
     auto* hyperparameters = settingsMenu->addAction(tr("超参数"));
     hyperparameters->setObjectName(QStringLiteral("hyperparametersAction"));
     connect(hyperparameters,&QAction::triggered,this,[this] {
-        showHyperparameterSettings(this,[this] {m_viewer->refreshPointCloudSurfaceSettings();});
+        showHyperparameterSettings(this, [this] { m_viewer->refreshPointCloudSurfaceSettings(); },
+            [this] { m_captureWorkspace->captureSettingsChanged(); });
     });
     auto* clearCache = settingsMenu->addAction(tr("清理点云缓存…"));
     clearCache->setObjectName(QStringLiteral("clearReconstructionCacheAction"));
@@ -613,9 +614,11 @@ void MainWindow::createMenus()
     QMenu* toolsMenu = menuBar()->addMenu(tr("工具(&T)"));
     toolsMenu->addAction(m_textureAction);
     toolsMenu->addSeparator();
-    toolsMenu->addAction(m_screenshotAction);
-    toolsMenu->addAction(m_captureToolAction);
-    toolsMenu->addAction(m_captureAction);
+    QMenu* captureMenu = toolsMenu->addMenu(tr("拍摄"));
+    captureMenu->setObjectName(QStringLiteral("captureMenu"));
+    captureMenu->addAction(m_screenshotAction);
+    captureMenu->addAction(m_captureToolAction);
+    captureMenu->addAction(m_captureAction);
     toolsMenu->addAction(m_reconstructToolAction);
     toolsMenu->addAction(m_analyzeCadSurfacesAction);
     toolsMenu->addAction(m_reconstructCadAction);

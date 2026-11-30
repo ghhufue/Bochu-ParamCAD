@@ -10,7 +10,7 @@
 - 图像文件名会写入 CameraInfo 和 COLMAP 数据库，必须与目录中的实际图片集合完全一致，大小写和相对路径都要匹配。
 - 无序环绕照片使用穷举匹配，按顺序采集的视频帧使用顺序匹配。
 
-使用 ParamCAD Studio 的虚拟拍摄时，**工具 → 拍摄图像** 会按球面计划渲染 PNG，并写出 `manifest.json`（version 2）和逐张 `shot_NNN.json`。重建优先读取聚合清单，旧目录回退到单张 sidecar。现实照片可直接选择目录，但当前没有相机硬件采集控制。
+使用 ParamCAD Studio 的虚拟拍摄时，打开「工具 → 拍摄 → 拍摄 STEP…」，选择「球面拍摄」，再点击「拍摄球面视角」。可以先用[拍摄覆盖预览](/modules/capture#拍摄覆盖预览)检查计划。拍摄会写出 PNG、`manifest.json`（version 2）和逐张 `shot_NNN.json`。重建优先读取聚合清单，旧目录回退到逐图 sidecar。手头已有实拍照片时，可直接选择图片目录。
 
 ## 相机先验与重建模式
 
@@ -34,7 +34,7 @@ COLMAP 相机局部坐标为 X 向右、Y 向下、Z 向前，项目要求右手
 
 ## 运行重建
 
-在 GUI 中打开 **工具 → 重建点云**（**Tools → Reconstruct Point Cloud**）。面板提供图像目录、「使用最近一次拍摄」、输出目录，以及三个选项：
+在 GUI 中打开 **工具 → 重建点云**（**Tools → Reconstruct Point Cloud**），选择图像及输出目录。重建方式为「按采集类型自动选择」时，结构光采集目录的 `capture.json` 会触发[结构光重建](/modules/structured-light)，普通照片走 COLMAP。COLMAP 提供以下选项。
 
 - **使用拍摄位姿与内参**：默认勾选；
 - **稠密重建（GPU）**：勾选后同时传 `--dense --gpu`；

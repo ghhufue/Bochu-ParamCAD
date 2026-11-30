@@ -7,6 +7,7 @@
 #include <optional>
 
 class QAction;
+class QFutureWatcherBase;
 class PropertyPanel;
 class VTKViewer;
 namespace capture {class CaptureSessionController;}
@@ -26,10 +27,12 @@ public:
     CaptureWorkspaceController(CaptureController* captureController,
                                const CaptureWorkspaceUi& ui,
                                QWidget* dialogParent, QObject* parent = nullptr);
+    ~CaptureWorkspaceController() override;
     void connectUi();
     void captureImage();
     void captureViewport(VTKViewer* viewer);
     void syncCaptureDistance();
+    void captureSettingsChanged();
     void detachStepViewport(VTKViewer* viewer);
     bool startStructuredScan(bool multipleStations,const QString& outputDirectory={});
     bool structuredScanRunning() const;
@@ -46,6 +49,9 @@ signals:
 private:
     void capturePhoto();
     void captureOrbit(double distance);
+    void previewCoverage();
+    void clearCoverage(const QString& message = {});
+    void watchCoverageViewport(VTKViewer* viewer);
     void chooseStepSource();
     void useMainSource();
     VTKViewer* showCaptureViewport();
@@ -57,10 +63,21 @@ private:
         QSize size;
     };
 
+    struct CoveragePreview {
+        QPointer<VTKViewer> viewer;
+        QFutureWatcherBase* pending;
+        CameraParameters camera;
+        double parallelHalfHeight;
+        bool usesViewportSize;
+        bool usesProjection;
+        bool usesCameraTarget;
+    };
+
     CaptureController* const m_captureController;
     const CaptureWorkspaceUi m_ui;
     capture::CaptureSessionController* m_structured = nullptr;
     QPointer<VTKViewer> m_stepViewer;
     QString m_stepPath;
     std::optional<RenderedPhotos> m_renderedPhotos;
+    std::optional<CoveragePreview> m_coverage;
 };

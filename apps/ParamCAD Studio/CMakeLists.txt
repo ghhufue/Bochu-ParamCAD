@@ -518,10 +518,11 @@ if(CAD_CLIENT_BUILD_CAPTURE_TESTS)
     get_target_property(CAPTURE_CLIENT_TEST_SOURCES CadPointCloudClient SOURCES)
     list(REMOVE_ITEM CAPTURE_CLIENT_TEST_SOURCES src/main.cpp)
     add_executable(structured_light_client_test tests/structured_light_client_test.cpp ${CAPTURE_CLIENT_TEST_SOURCES})
-    target_include_directories(structured_light_client_test PRIVATE src)
+    target_include_directories(structured_light_client_test PRIVATE src "${PARAMCAD_BUILD_INFO_DIR}")
+    add_dependencies(structured_light_client_test paramcad_build_info)
     target_link_directories(structured_light_client_test PRIVATE ${OpenCASCADE_LIBRARY_DIR})
     target_link_libraries(structured_light_client_test PRIVATE ParamCADCapture ParamCADSurfaceMeshing
-        ContourFitting::ContourFitting Qt6::Core Qt6::Gui Qt6::Widgets
+        ParamCADReconstructionCache ContourFitting::ContourFitting Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network
         ${VTK_LIBRARIES} CadModelCore::CadModelCore GeometricReconstruction::GeometricReconstruction
         TKDE TKXSBase TKDESTEP TKMesh)
     vtk_module_autoinit(TARGETS structured_light_client_test MODULES ${VTK_LIBRARIES})
@@ -826,6 +827,9 @@ if(CAD_CLIENT_BUILD_TESTS)
             ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:CadPointCloudClient>")
     endforeach()
     set_tests_properties(workspace_interaction_test PROPERTIES TIMEOUT 120)
+    add_test(NAME confirmed_contour_brep_test COMMAND point_cloud_interaction_test --confirmed-contour-smoke)
+    set_tests_properties(confirmed_contour_brep_test PROPERTIES TIMEOUT 90
+        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:CadPointCloudClient>")
     if(CAD_CLIENT_BUILD_MODULE_CLIS)
         set_tests_properties(cli_workspace_interaction_test PROPERTIES TIMEOUT 120)
         add_executable(cli_transport_test tests/cli_transport_test.cpp src/cli/CommandProtocol.cpp src/cli/StudioCommandServer.cpp)

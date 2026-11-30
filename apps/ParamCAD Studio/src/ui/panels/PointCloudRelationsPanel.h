@@ -48,6 +48,7 @@ public:
     void clearBoundaryInspection();
     void configureContourFit(double spacing, bool knownUnits);
     void setContourFitState(bool busy, bool ready, const QString& message = {});
+    void setContourConfirmed(bool confirmed);
     void setPhotoEvidenceState(bool busy, bool ready, const QString& status);
 
 signals:
@@ -63,6 +64,7 @@ signals:
     void contourFitRequested(double tolerance, int maximumEdges, bool recognizeCircles,
                              bool engineering, double maximumLineTolerance, double circleTolerance);
     void contourSketchRequested();
+    void contourConfirmationChanged(bool confirmed);
     void cancelCadRequested();
     void inferRequested();
     void refitRequested(int id);
@@ -144,6 +146,7 @@ private:
     QPushButton* m_detectPhotoEdges;
     QPushButton* m_fitContour;
     QPushButton* m_createContourSketch;
+    QPushButton* m_confirmContour;
     double m_contourSpacing = 0;
     QTreeWidget* m_tree;
     QTreeWidget* m_relationTree;

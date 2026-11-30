@@ -19,7 +19,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--saturation", type=float, default=254)
     parser.add_argument("--min-angle-deg", type=float, default=.5)
     parser.add_argument("--max-reprojection-px", type=float, default=1.5)
-    parser.add_argument("--voxel-size-mm", type=float, default=.2)
+    parser.add_argument("--voxel-size-mm", type=float, default=0.0,
+                        help="Optional voxel fusion spacing in mm; 0 preserves all observations")
     args = parser.parse_args(argv)
     try:
         from .pipeline import Options, reconstruct

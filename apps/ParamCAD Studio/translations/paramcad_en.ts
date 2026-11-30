@@ -193,6 +193,22 @@
 </context>
 <context>
     <name>CapturePanel</name>
+    <message><source>拍摄模式</source><translation>Capture Mode</translation></message>
+    <message><source>结构光扫描</source><translation>Structured Light</translation></message>
+    <message><source>批量拍摄距离</source><translation>Batch Capture Distance</translation></message>
+    <message><source>拍摄球面视角</source><translation>Capture Spherical Views</translation></message>
+    <message><source>拍摄覆盖预览</source><translation>Capture Coverage Preview</translation></message>
+    <message><source>计算覆盖</source><translation>Calculate Coverage</translation></message>
+    <message><source>清除预览</source><translation>Clear Preview</translation></message>
+    <message><source>估算多站扫描中相机可见且投影器可照到的区域。</source><translation>Estimate where the camera can see and the projector can illuminate in the multi-station scan.</translation></message>
+    <message><source>估算球面拍摄计划中各视角能看到的区域。</source><translation>Estimate the areas visible from each planned spherical view.</translation></message>
+    <message><source>正在估算模型表面的拍摄覆盖…</source><translation>Estimating model surface coverage...</translation></message>
+    <message><source>已检查 %1 个视角。</source><translation>Views checked: %1.</translation></message>
+    <message><source>约 %1% 的表面为零覆盖（红色）。</source><translation>About %1% of the surface has zero coverage (red).</translation></message>
+    <message><source>零覆盖区域（红色）不足表面积的 0.01%。</source><translation>Less than 0.01% of the surface has zero coverage (red).</translation></message>
+    <message><source>所有采样区域均有覆盖。</source><translation>All sampled areas are covered.</translation></message>
+    <message><source>&lt;span style='color:%1'&gt;0 次&lt;/span&gt;　&lt;span style='color:%2'&gt;1 次&lt;/span&gt;</source><translation>&lt;span style='color:%1'&gt;0 views&lt;/span&gt;　&lt;span style='color:%2'&gt;1 view&lt;/span&gt;</translation></message>
+    <message><source>　→　&lt;span style='color:%1'&gt;%2 次&lt;/span&gt;</source><translation>　→　&lt;span style='color:%1'&gt;%2 views&lt;/span&gt;</translation></message>
     <message><source>输出宽度</source><translation>Output Width</translation></message>
     <message><source>输出高度</source><translation>Output Height</translation></message>
     <message><source>拍摄对象</source><translation>Capture Source</translation></message>
@@ -1077,6 +1093,11 @@
     <message><source>选择拍摄用的 STEP 模型</source><translation>Select a STEP Model to Capture</translation></message>
     <message><source>已载入拍摄对象：%1</source><translation>Capture source loaded: %1</translation></message>
     <message><source>请选择有可渲染曲面的 STEP 模型。</source><translation>Choose a STEP model with renderable surfaces.</translation></message>
+    <message><source>拍摄条件已变更，请重新计算覆盖。</source><translation>Capture conditions changed. Calculate coverage again.</translation></message>
+    <message><source>结构光拍摄需要透视相机。</source><translation>Structured-light capture requires a perspective camera.</translation></message>
+    <message><source>拍摄视口的尺寸无效。</source><translation>The capture viewport size is invalid.</translation></message>
+    <message><source>没有可用于覆盖预览的表面。</source><translation>No surfaces are available for the coverage preview.</translation></message>
+    <message><source>覆盖计算失败。</source><translation>Coverage calculation failed.</translation></message>
     <message><source>正在准备真实渲染拍摄…</source><translation>Preparing path-traced capture...</translation></message>
     <message><source>真实渲染拍摄：%1/%2 张</source><translation>Path-traced capture: %1/%2 photos</translation></message>
     <message><source>真实渲染拍摄完成：%1</source><translation>Path-traced capture completed: %1</translation></message>
@@ -1345,6 +1366,14 @@ Maximum deviation ≤ %3 %5, P95 deviation %4 %5</translation>
     <message>
         <source>已生成 %1 张轮廓草图。</source>
         <translation>Created %1 contour sketches.</translation>
+    </message>
+    <message>
+        <source>已确认 %1 个面片的重建轮廓。</source>
+        <translation>Confirmed reconstruction contours for %1 patches.</translation>
+    </message>
+    <message>
+        <source>已清除 %1 个面片修改前确认的轮廓。</source>
+        <translation>Cleared confirmed contours for %1 modified patches.</translation>
     </message>
     <message>
         <location filename="../src/app/MainWindow.cpp" line="316"/>
@@ -2179,6 +2208,14 @@ Executable path %7</translation>
     <message>
         <source>生成草图</source>
         <translation>Create Sketch</translation>
+    </message>
+    <message>
+        <source>用于闭合 B-Rep</source>
+        <translation>Use in Closed B-Rep</translation>
+    </message>
+    <message>
+        <source>撤销 B-Rep 轮廓确认</source>
+        <translation>Remove from Closed B-Rep</translation>
     </message>
     <message>
         <source> 源单位</source>
@@ -3154,6 +3191,8 @@ Set: %1</translation>
 </context>
 <context>
     <name>ReconstructPanel</name>
+    <message><source>降采样间距（mm）</source><translation>Downsampling Spacing (mm)</translation></message>
+    <message><source>降采样结果按间距缓存在原文件旁的 downsampled 目录。</source><translation>Downsampled clouds are cached by spacing in a downsampled folder beside the original file.</translation></message>
     <message>
         <location filename="../src/ui/panels/ReconstructPanel.cpp" line="28"/>
         <source>用于重建的多视角图像文件夹</source>
@@ -3265,6 +3304,7 @@ Set: %1</translation>
 </context>
 <context>
     <name>ReconstructionController</name>
+    <message><source>汇集扫描站点云</source><translation>Collecting Scan Station Points</translation></message>
     <message>
         <location filename="../src/app/ReconstructionController.cpp" line="200"/>
         <source>未使用相机元数据（%1）；将由 COLMAP 估计相机</source>
@@ -4494,6 +4534,10 @@ Photos from the previous successful detection are still available.</translation>
     <message>
         <source>外部锚点 %1 · Cell 连通分量 %2 · 内部连通分量 %3 · 共享面 %4</source>
         <translation>Exterior anchors %1 · Cell components %2 · Inside components %3 · Shared faces %4</translation>
+    </message>
+    <message>
+        <source>轮廓缝合 · 已确认面 %1 · 推断侧壁 %2 · 未闭合边 %3</source>
+        <translation>Contour sewing · Confirmed faces %1 · Inferred side faces %2 · Open edges %3</translation>
     </message>
     <message>
         <source>平面</source>

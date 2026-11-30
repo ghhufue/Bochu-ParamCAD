@@ -299,12 +299,27 @@ TopoDS_Solid partitionAndSelect(const PointStore& points, const KdTree& tree, co
             error = "CellsBuilder returned a shared face with an unknown owner";
             return {};
         }
-        const auto samples = sampleFaceSupport(face, points, tree, spacing, tolerance, 24, 160);
-        const auto support = samples.count ? std::optional<double>(double(samples.supported) / samples.count) : std::nullopt;
+        ContourMembership insideContour;
+        if (!cutters.empty() && std::all_of(cutters.begin(), cutters.end(), [&](std::size_t id) {
+                return geometry.faces[id - 1].contour != nullptr;
+            })) {
+            insideContour = [&](Vec3 p) {
+                return std::any_of(cutters.begin(), cutters.end(), [&](std::size_t id) {
+                    return (*geometry.faces[id - 1].contour)(p);
+                });
+            };
+        }
+        const auto samples = sampleFaceSupport(face, points, tree, spacing, tolerance, 24, 160, insideContour);
+        const auto pointSupport = samples.count ? std::optional<double>(double(samples.supported) / samples.count) : std::nullopt;
+        const auto contourSupport = samples.count && insideContour
+            ? std::optional<double>(double(samples.supportedInsideContour) / samples.count) : std::nullopt;
+        // The observed footprint can end at scan gaps. Keep half the weight
+        // of point evidence outside it so those gaps can still be closed.
+        const auto support = contourSupport ? std::optional<double>(.5 * (*pointSupport + *contourSupport)) : pointSupport;
         for (const auto id : cutters) ++attempt.cuttingFaceEvidence[id - 1].sharedFaceCount;
         faces.push_back({std::size_t(first - 1), std::size_t(second - 1), properties.Mass(), support.value_or(0)});
         attempt.sharedFaces.push_back({std::size_t(first), std::size_t(second), cutters, properties.Mass(), support,
-                                       support.value_or(0) >= observedWallSupport});
+                                       support.value_or(0) >= observedWallSupport, pointSupport, contourSupport});
     }
     attempt.cellComponentCount = componentCount(attempt.cells, faces, false);
     diagnostics::profileStage("brep.thin_cells", [&] {

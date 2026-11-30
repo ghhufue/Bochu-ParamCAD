@@ -273,7 +273,12 @@ QJsonObject closureAttemptReport(const reconstruction::BrepInspectionAttempt& at
     constexpr std::array stages{"cutting_faces", "partitioned", "classified", "merged", "finished", "validated"};
     constexpr std::array labels{"unclassified", "inside", "outside", "exterior_anchor"};
     constexpr std::array kinds{"plane", "cylinder", "cone", "sphere", "torus", "freeform"};
-    QJsonArray warnings, cutters, cells, faces, tangentAdjustments;
+    QJsonArray warnings, cutters, cells, faces, tangentAdjustments, openContourEdges;
+    for (const auto& edge : attempt.openContourEdges) {
+        QJsonArray samples;
+        for (const auto p : edge) samples.append(QJsonArray{p.x, p.y, p.z});
+        openContourEdges.append(samples);
+    }
     for (const auto& warning : attempt.warnings)
         warnings.append(QJsonObject{{"operation", QString::fromStdString(warning.operation)},
                                     {"message", QString::fromStdString(warning.message).trimmed()}});
@@ -300,13 +305,19 @@ QJsonObject closureAttemptReport(const reconstruction::BrepInspectionAttempt& at
         for (const auto id : face.cuttingFaces) sources.append(qint64(id));
         faces.append(QJsonObject{{"id", qint64(faces.size() + 1)}, {"first_cell", qint64(face.firstCell)},
             {"second_cell", qint64(face.secondCell)}, {"cutting_face_ids", sources}, {"area_mm2", face.areaMm2},
-            {"support_fraction", optionalNumber(face.support)}, {"observed_wall", face.observedWall}});
+            {"support_fraction", optionalNumber(face.support)}, {"observed_wall", face.observedWall},
+            {"point_support_fraction", optionalNumber(face.pointSupport)},
+            {"point_support_inside_contour_fraction", optionalNumber(face.pointSupportInsideContour)}});
     }
     for (const auto& adjustment : attempt.tangentAdjustments)
         tangentAdjustments.append(QJsonObject{{"cutting_face_id", qint64(adjustment.cuttingFace)},
             {"reference_cutting_face_id", qint64(adjustment.referenceCuttingFace)},
             {"radius_increase_mm", adjustment.radiusIncreaseMm}});
     return {{"number", qint64(attempt.number)}, {"stage", stages[std::size_t(attempt.stage)]},
+        {"method", attempt.contourSewing ? "contour_sewing" : "cell_partition"},
+        {"confirmed_planar_face_count", qint64(attempt.contourFaceCount)},
+        {"inferred_side_face_count", qint64(attempt.inferredSideFaceCount)},
+        {"edge_paired_side_face_count", qint64(attempt.inferredEdgeSideFaceCount)}, {"open_contour_edges_mm", openContourEdges},
         {"fuzzy_tolerance_mm", attempt.fuzzyToleranceMm}, {"error", QString::fromStdString(attempt.error)},
         {"fuzzy_limit_mm", attempt.fuzzyLimitMm}, {"wall_limit_patch_ids", optionalPair(attempt.wallLimitPatches)},
         {"thin_cell_count", thinCount}, {"repair_of_attempt", optionalNumber(attempt.repairOfAttempt)},

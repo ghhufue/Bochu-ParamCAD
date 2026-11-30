@@ -62,13 +62,13 @@ pcad reconstruct cad --offline --in cloud.ply --unit mm --output outputs/cad-par
 pcad reconstruct cad --offline --in cloud.ply --unit mm --output outputs/cad-legacy --legacy-assembly
 ```
 
-默认从点云重建单个闭合无历史 B-Rep。在线可省略 `--in`，以当前文档为输入。进度和结果显示在 Studio 中。使用 `--parametric` 可运行原参数化重建。
+默认从点云重建单个闭合无历史 B-Rep。在线可省略 `--in`，以当前文档为输入，并可使用 Studio 会话已确认的平面轮廓。进度和结果显示在 Studio 中。使用 `--parametric` 可生成可编辑特征。界面操作见[闭合 B-Rep 重建与检查](/modules/closed-brep)。
 
 离线需要 `--in`、一个新的 `--output` 目录和已知的 mm 或 m 单位。`--tolerance-mm N` 显式指定拟合距离容差。`--partition-holes` 让孔壁直接参与空间切分。`--parallel-bop` 显式启用 OCCT 并行布尔，默认使用串行。`--legacy-assembly` 运行原装配路径及其投影配置。
 
 闭合 B-Rep 导出 `model.step`、`model.brep`、`model.pcad` 和 `report.json`。报告包含自由边数、体积、点到边界的 RMS 和 P95，以及各格式的回读验证结果。参数化模式还会导出 `model.features.json`。原装配路径可能另有分离诊断。
 
-`brep_quality.attempts` 记录每次切分的容差、阶段、OCCT 告警、切分面来源、Cell 连通分量和分类证据。`preferred_attempt` 指向成功或进度最远的一次。每次尝试内的 Cell、切分面和共享面编号从 1 开始。`surface_coverage` 报告最终实体按面和按总面积统计的观测支撑，包括搜索容差、有支撑面积、无支撑面积和未测量面积。未得到最终实体时，该字段为 `null`。
+`brep_quality.attempts` 记录各次尝试的容差、阶段及 OCCT 告警。`method` 区分 `cell_partition`（空间切分）和 `contour_sewing`（确认轮廓缝合）。前者还记录切分面来源、Cell 连通分量和分类证据，后者记录确认面数、推断侧壁数及 `open_contour_edges_mm` 中的未闭合边坐标。`preferred_attempt` 指向成功或进度最远的一次。每次尝试内的 Cell、切分面和共享面编号从 1 开始。`surface_coverage` 报告最终实体按面和按总面积统计的观测支撑，包括搜索容差、有支撑面积、无支撑面积和未测量面积。未得到最终实体时，该字段为 `null`。
 
 薄 Cell 的诊断在 `attempts[].cells[].thin_cell`。特征厚度按体积和总表面积估计，能找到相对平面时还会报告平面间隔、拟合残差及两侧观测证据。`wall_limit_patch_ids` 标明限制布尔容差的面片。`repair_of_attempt` 指向原尝试，`repaired_cutting_face_ids` 或 `tangent_adjustments` 记录局部重切调整的来源切分面。
 
@@ -83,7 +83,7 @@ pcad reconstruct cloud --images capture --output outputs/reconstructions --engin
 pcad reconstruct cloud --offline --images photos --output outputs/reconstructions --engine colmap --dense
 ```
 
-参数在两种模式下一致：--images、--output 必需；--engine auto/colmap/structured_light，--matcher exhaustive/sequential，--dense，--voxel-size-mm（默认 0.2）、--min-contrast（默认 8）、--no-camera-info。
+两种模式均需提供 `--images` 和 `--output`。可选 `--engine auto|colmap|structured_light`、`--matcher exhaustive|sequential`、`--dense`、`--no-camera-info`。结构光使用 `--min-contrast`（默认 8）和 `--voxel-size-mm`（默认 0）。间距为 0 时保留有效测量点，传入正数时按该毫米间距在重建阶段做体素融合。
 
 复用 ReconstructionController，自动建立独立运行子目录。在线完成后加载点云、刷新相机和面板；离线只写数据。图片后端继续使用随包 Python；COLMAP 稠密路径还需兼容 GPU。普通 SfM 没有已知位姿尺度时单位仍为 arbitrary。
 

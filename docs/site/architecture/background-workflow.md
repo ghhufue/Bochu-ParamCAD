@@ -1,15 +1,15 @@
 # 后台任务与结果提交
 
-本页描述从点击“重建 CAD”到候选写回模型的完整后台路径：入口有哪些、任务如何取得不可变快照、取消在什么位置生效、结果如何校验修订，以及部分成功与失败分别留下什么状态。几何算法本身不在这里展开。
+本页描述闭合 B-Rep 与参数化 CAD 的后台任务，包括输入快照、取消、结果修订校验和提交。
 
 ## 生产入口与分支
 
-生产重建共有三个入口，菜单文本与代码行为一致（`apps/ParamCAD Studio/src/app/MainWindow.cpp`）：
+Studio 的重建与投影调试入口定义在 `apps/ParamCAD Studio/src/app/MainWindow.cpp`。
 
 | 入口 | 参数 | 用途 |
 | --- | --- | --- |
-| 工具 → 重建 CAD | `projectionFallback = true` | 默认实体推断；该开关只在显式 legacy 装配时生效 |
-| 工具 → 重建 CAD（不使用投影回退） | `projectionFallback = false` | 同样运行默认实体推断；默认路径不使用投影回退开关 |
+| 工具 → 生成闭合 B-Rep | `BrepClosureOptions` | 构建并检查单个无历史实体，可使用会话中确认的轮廓 |
+| 工具 → 生成参数化 CAD | `reconstructGuidedSolid` | 从实体推断或模板识别生成可编辑特征 |
 | 调试 → 在导入的点云上拟合投影… | `startProjection` | 直接对单件点云运行投影拟合，结果进入投影调试页 |
 
 启动前的检查顺序是固定的（`apps/ParamCAD Studio/src/app/PointCloudWorkspaceController.cpp`）：
@@ -21,11 +21,11 @@
 5. 尺度未知时要求用户确认“1 个源单位 = 1 毫米”，取消则退出；
 6. 尺度确认会打开嵌套事件循环，返回后重新比对点云、模型与视口实体修订，防止期间发生导入或编辑。
 
-分支选择只取决于是否存在模板约束：`hints.empty() ? Conventional : Guided`。两条分支最终都调用同一个 `reconstructGuidedSolid`：空模板分支导出 `SurfaceScene` 并运行实体推断；模板分支先拟合并固定模板，再用既有识别器处理剩余材料。人工关系随快照一起传入，不因为分支不同而被忽略。
+闭合路线向任务传入 `BrepClosureOptions`，根据已验证曲面及确认轮廓构建实体。参数化路线按模板约束选择候选来源。空模板分支导出 `SurfaceScene` 并运行实体推断，有模板时先拟合并固定模板，再识别剩余材料。人工关系随快照传入。
 
-旧装配链不再由识别结果自动触发。只有调用方显式传入 `legacyAssembly = true` 时，`runCadWork` 才跳过实体推断并调用 `reconstructAssembly()`；当前可见入口是离线 CLI 的 `--legacy-assembly`。Studio 的默认任务始终传入 `false`，实体推断失败也不会回退到装配。
+离线 CLI 的 `--legacy-assembly` 向 `runCadWork` 传入 `legacyAssembly = true`，由 `reconstructAssembly()` 执行装配分组和闭合。
 
-`CadReconstructionTask` 把输入打包成值语义的 `CadWork`：点云、单位、模板、源容差、共享分析、人工关系、投影与专用恢复开关、投影选项、`legacyAssembly` 标记。`start()` 只在本对象未运行时接受请求，随后创建独立 `QThread` 执行 `runCadWork`。工作线程不访问模型文档、视口或工作区状态，只读快照并产出 `CadReconstructionResult`。
+`CadReconstructionTask` 把点云、单位、容差、共享分析、人工关系及所选路线的参数打包为 `CadWork`。`start()` 只在对象未运行时接受请求，随后在独立 `QThread` 中运行 `runCadWork`。工作线程读取快照，生成 `CadReconstructionResult`。
 
 线程与信号的关键约定：
 
@@ -45,7 +45,7 @@
 
 ## 实时预览通道
 
-默认实体推断在计算过程中通过回调上报临时显示数据，不等待最终提交：
+参数化实体推断在计算过程中通过回调上报面片和候选试建，闭合重建还提供切分、分类与闭合阶段的检查数据。
 
 - `SurfaceAnalysisProgress` 在支撑验证的 `Enforce` 模式中逐片上报已接受的面片；`Report` 模式在分析完成后统一上报；
 - `GuidedRecognitionProgress::solid` 接收候选试建得到的临时 `TopoDS_Shape`；空形状表示撤回上一个预览；
@@ -65,21 +65,22 @@
 3. 取消时只报告“模型保持原状”；
 4. 预处理完成时把点数、降采样移除数、离群移除数与法向统计写入日志；
 5. 有 legacy 装配结果时先把部件候选写回点云集合、更新闭合与开放边界显示并记录数量，即使最终结果是 `Unsupported`；
-6. 非成功结果按类别提示；成功结果才提交候选。
+6. 闭合结果先发布可用的检查信息。成功时提交通过质检的 B-Rep，失败时保留现有 CAD；参数化结果在成功时提交候选。
 
-模型提交由 `ModelingController::commitReconstructedCompound` 完成：保存当前模型作为撤销快照，以当前修订作为预期修订、`replacePrevious = true` 调用 `commitCompoundCandidate`。补丁失败时只返回错误并弹窗，文档由建模核心回滚，不会留下半成品。提交成功后记录撤销历史、发出 `modelRebuilt`，工作区重新三角化并刷新显示。
+参数化提交由 `ModelingController::commitReconstructedCompound` 完成。成功后记录撤销历史并发出 `modelRebuilt`，工作区重新三角化。闭合路线在提交时用通过质检的无历史实体替换当前模型。有特征历史时，启动前会提示确认替换。
 
 模板拟合结果以派生数据方式回填到点云选区，不额外写入撤销步骤；随后重新推断关系，保证界面关系仍指向原始点。最终日志与状态栏按长方体、棱柱、通孔、覆盖率、曲面实体和有限壳体统计。若本轮不是装配结果且未归属点数达到门槛，会再触发一次表面分析。
 
 ## 部分结果与失败处理
 
-`CadReconstructionResult::Outcome` 只有五种取值：`Success`、`PreprocessingFailed`、`Unsupported`、`Failed`、`Cancelled`；分支由 `Branch` 单独记录为 `None`、`Conventional`、`Guided` 或 `Assembly`。
+`CadReconstructionResult::Outcome` 取值为 `Success`、`PreprocessingFailed`、`Unsupported`、`Failed`、`Cancelled`。分支由 `Branch` 单独记录，闭合重建为 `ClosedBrep`。
 
 装配结果能否提交取决于是否产生了通过验证的候选：
 
 | 场景 | 结果 | 模型状态 | 点云与界面 |
 | --- | --- | --- | --- |
 | 预处理失败 | `PreprocessingFailed` | 不变 | 记录错误，不生成候选 |
+| 闭合 B-Rep 失败 | `Unsupported`，`branch = ClosedBrep` | 不变 | 有检查数据时可查看切分、轮廓及失败阶段 |
 | 实体推断失败 | `Unsupported`，`branch = Conventional` | 不变 | 可显示失败选区；有检测面片时保留并显示面片；不进入装配 |
 | legacy 装配只建立分组、没有闭合实体 | `Unsupported` | 不变 | 显示部件分组、边界与开放状态 |
 | legacy 装配部分成功 | `Success`，`partialAssembly = true` | 提交通过验证的实体 | 保留开放部件与诊断 |
@@ -90,6 +91,6 @@
 | 用户取消 | `Cancelled` | 不变 | 在阶段边界停止 |
 | 未捕获异常 | `Failed` | 不变 | 记录异常文本 |
 
-`partialAssembly` 的判定随分支不同：默认实体推断下，只要选中候选存在未解释观测点就标记部分结果；legacy 装配下，还会考虑未归属全量观测、未闭合部件，以及 `closed_circular_slab_inferred_contact` 这类推断接触状态。这样界面不会把“显示了一部分实体”误报为完整重建。
+`partialAssembly` 用于标记参数化或 legacy 装配结果的未解释观测。legacy 装配还考虑未闭合部件和 `closed_circular_slab_inferred_contact` 等推断接触状态。
 
-需要强调的两条边界：识别成功不等于建模一定成功，候选必须经过 `ModelingCore::apply`；后台取消只在阶段边界生效，长耗时几何计算不会因为点击取消而立即返回。
+参数化候选必须经 `ModelingCore::apply` 才能写入特征历史。取消请求在计算到达取消检查点时生效。

@@ -1,6 +1,6 @@
 # 二维轮廓与投影回退
 
-所属主线：[模块4：多体分组与闭合](/modules/point-cloud-to-cad)。legacy 装配路径将开放部件交给这里尝试拉伸/布尔程序；本模块还可从调试入口独立调用。孔槽的特征意义见[模块3](/modules/feature-recognition)，最终提交见[模块5](/modules/parametric-modeling)。默认实体推断不使用本模块的投影回退。
+所属主线：[模块4：多体分组与闭合](/modules/point-cloud-to-cad)。legacy 装配把开放部件交给本模块尝试拉伸与布尔程序，调试入口也可独立调用。孔槽的特征意义见[模块3](/modules/feature-recognition)，最终提交见[模块5](/modules/parametric-modeling)。
 
 ## 职责与入口
 
