@@ -5,6 +5,7 @@
 
 #include <QObject>
 #include <QString>
+#include <QSize>
 
 #include <vector>
 
@@ -52,11 +53,15 @@ public:
     const std::vector<CaptureShot>& shots() const noexcept;
     const QString& lastError() const noexcept;
 
-    bool captureSingle(int width, int height);
+    bool captureSingle(int width, int height, VTKViewer* stepViewer = nullptr);
     // Every ring lands in one timestamped group, with shot numbers and file
     // names running on across the rings so the group stays a single sequence.
     bool captureOrbit(const std::vector<OrbitRing>& rings, double distance,
-                      int width, int height);
+                      int width, int height, VTKViewer* stepViewer = nullptr);
+    bool registerRenderedPhotos(const QString& directory, std::vector<CaptureShot> photos,
+        const std::vector<OrbitRing>& rings, QSize imageSize);
+    // Allocate a fresh batch directory under the shared capture output root.
+    QString createGroupDirectory();
 
 signals:
     void shotsChanged();
@@ -65,16 +70,13 @@ signals:
     void captureFailed(const QString& message);
 
 private:
-    // Creates a fresh timestamped sub-directory and returns its absolute path,
-    // or an empty string after reporting the failure.
-    QString createGroupDirectory();
     bool writeSidecar(const QString& directory, const CaptureShot& shot,
-                      const CameraParameters& camera, int width, int height);
+                      const CameraParameters& camera, QSize output, QSize source);
     bool writeManifest(const QString& directory, const QString& groupName,
                        const QString& mode, const OrbitParameters& orbit, bool hasOrbit,
                        const std::vector<OrbitRing>& rings,
                        const std::vector<CaptureShot>& groupShots,
-                       int width, int height);
+                       QSize output, QSize source, bool millimetres = false);
 
     VTKViewer* m_viewer = nullptr;
     QString m_baseDirectory;

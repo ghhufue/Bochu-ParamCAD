@@ -153,6 +153,8 @@ function Invoke-IsolatedRuntimeValidation([string]$Root, [switch]$SkipGui) {
         if ($LASTEXITCODE -ne 0) { throw 'Bundled structured-light dependencies failed with a clean PATH' }
         & $python (Join-Path $Root 'core\reconstruction\reconstruct_structured_light.py') --help | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'Bundled structured-light CLI failed' }
+        & $python -B (Join-Path $Root 'tools\image_evidence\studio_worker.py') --check
+        if ($LASTEXITCODE -ne 0) { throw 'Bundled Studio photo contour detector failed with a clean PATH' }
         $mitsubaCode = "import mitsuba as mi; mi.set_variant('scalar_rgb'); print('Bundled Mitsuba', mi.__version__, 'scalar_rgb OK')"
         & $python -c $mitsubaCode
         if ($LASTEXITCODE -ne 0) { throw 'Bundled Mitsuba renderer failed with a clean PATH' }

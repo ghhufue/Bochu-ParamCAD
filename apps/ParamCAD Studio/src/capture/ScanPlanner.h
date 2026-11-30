@@ -18,6 +18,6 @@ struct ScanOptions {
 
 Matrix4 lookAt(const std::array<double,3>& position,const std::array<double,3>& target,
                const std::array<double,3>& up);
-RenderJob planScan(const Geometry& geometry,const ScanOptions& options,
+RenderJob planScan(Geometry geometry,const ScanOptions& options,
                    const QString& directory,const Matrix4* singleCameraPose=nullptr);
 } // namespace capture

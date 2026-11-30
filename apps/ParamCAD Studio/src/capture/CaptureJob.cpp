@@ -84,12 +84,21 @@ QImage patternImage(const Pattern& p, int width, int height, double period) {
 
 std::vector<Frame> RenderJob::frames() const {
     std::vector<Frame> result;
+    if (rgbPhotos) {
+        for (int station = 0; station < static_cast<int>(stations.size()); ++station)
+            result.push_back({station, 0, 0, rgbPhotoName(station)});
+        return result;
+    }
     for (int station = 0; station < static_cast<int>(stations.size()); ++station)
         for (int exposure = 0; exposure < static_cast<int>(exposures.size()); ++exposure)
             for (int pattern = 0; pattern < static_cast<int>(patterns.size()); ++pattern)
                 result.push_back({station,exposure,pattern,QString("stations/%1/e%2/%3.png")
                     .arg(stations[station].id).arg(exposure).arg(patterns[pattern].id)});
     return result;
+}
+
+QString rgbPhotoName(int index) {
+    return QString("shot_%1.png").arg(index, 3, 10, QLatin1Char('0'));
 }
 
 QString RenderJob::validate() const {
@@ -114,19 +123,22 @@ QString RenderJob::validate() const {
             +std::abs(d->K[6])+std::abs(d->K[7])+std::abs(d->K[8]-1) > 1e-8)
             return "Only zero-skew PINHOLE intrinsics are supported";
     }
-    double baseline2=0;
-    for (int i : {3,7,11}) baseline2 += std::pow(camera.deviceToRig[i]-projector.deviceToRig[i],2);
-    if (baseline2 < 1e-12) return "Camera/projector baseline is zero";
     QSet<QString> ids;const QRegularExpression safeId("^[A-Za-z0-9_-]+$");
     for (const auto& station : stations) {
         if (!finiteTransform(station.rigToWorld)) return "Invalid station transform";
         if(!safeId.match(station.id).hasMatch() || ids.contains(station.id))return "Invalid or duplicate station identity";
         ids.insert(station.id);
     }
-    if (phaseSteps != 0 && phaseSteps != 4) return "Phase steps must be 0 or 4";
-    const auto expected = grayPatterns(projector.width,projector.height,phaseSteps);
-    if (patterns.size() != expected.size()) return "Incomplete pattern sequence";
-    for (std::size_t i=0;i<patterns.size();++i) if (patterns[i].json()!=expected[i].json()) return "Invalid pattern sequence";
+    if (!rgbPhotos) {
+        double baseline2=0;
+        for (int i : {3,7,11}) baseline2 += std::pow(camera.deviceToRig[i]-projector.deviceToRig[i],2);
+        if (baseline2 < 1e-12) return "Camera/projector baseline is zero";
+        if (phaseSteps != 0 && phaseSteps != 4) return "Phase steps must be 0 or 4";
+        const auto expected = grayPatterns(projector.width,projector.height,phaseSteps);
+        if (patterns.size() != expected.size()) return "Incomplete pattern sequence";
+        for (std::size_t i=0;i<patterns.size();++i)
+            if (patterns[i].json()!=expected[i].json()) return "Invalid pattern sequence";
+    }
     if (exposures.empty()) return "No exposure settings";
     for (double exposure : exposures) if (!std::isfinite(exposure) || exposure<=0) return "Invalid exposure";
     if (!std::isfinite(nearPlane) || !std::isfinite(farPlane) || nearPlane<=0 || farPlane<=nearPlane
@@ -143,6 +155,9 @@ QString RenderJob::validate() const {
 }
 
 QJsonObject RenderJob::calibrationJson() const {
+    if (rgbPhotos)
+        return {{"schema","paramcad.rgb.calibration"},{"version",1},{"unit","mm"},
+                {"devices",QJsonObject{{"camera",deviceJson(camera)}}}};
     return {{"schema","paramcad.structured-light.calibration"},{"version",1},{"unit","mm"},
             {"devices",QJsonObject{{"camera",deviceJson(camera)},{"projector",deviceJson(projector)}}}};
 }

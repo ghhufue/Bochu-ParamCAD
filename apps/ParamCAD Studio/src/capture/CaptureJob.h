@@ -64,6 +64,7 @@ struct Frame {
 struct RenderJob {
     QString id;
     QString directory;
+    bool rgbPhotos = false;
     Geometry geometry;
     Material material;
     Device camera;
@@ -89,5 +90,6 @@ std::vector<Pattern> grayPatterns(int width, int height, int phaseSteps = 0);
 QImage patternImage(const Pattern& pattern, int width, int height, double period);
 QJsonArray matrixJson(const Matrix4& matrix);
 QJsonObject deviceJson(const Device& device);
+QString rgbPhotoName(int index);
 
 } // namespace capture

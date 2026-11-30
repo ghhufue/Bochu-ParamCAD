@@ -10,14 +10,18 @@
 // yields a null shape is reported as a failure instead of showing up as an empty
 // model.
 //
-// The returned shape is moved so that its centre of mass sits on the origin: a
-// STEP file carries the placement of the CAD system that wrote it, and the
-// viewport orbits and frames around the origin. The placement the file had is
-// therefore not preserved in the shape - distance and size are untouched.
+// The document importer centers the body for editing. Capture can preserve the
+// file's placement so its camera calibration shares the STEP coordinate system.
 class StepModelLoader final : public ModelLoader
 {
 public:
+    enum class Placement { CenterAtOrigin, Preserve };
+    explicit StepModelLoader(Placement placement = Placement::CenterAtOrigin) : m_placement(placement) {}
+
     bool canLoad(const QString& filePath) const override;
     bool load(const QString& filePath, LoadedModel& model,
               QString& errorMessage) override;
+
+private:
+    Placement m_placement;
 };

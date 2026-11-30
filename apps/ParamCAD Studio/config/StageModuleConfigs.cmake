@@ -8,6 +8,15 @@ foreach(source ${MODULE_CONFIG_FILES})
     endif()
 endforeach()
 
+# External trigger mappings are maintained beside the module .conf files. They
+# are copied unconditionally so edits take effect without deleting the staged
+# copy first.
+file(GLOB MODULE_TRIGGER_FILES "${MODULE_CONFIG_SOURCE_DIRECTORY}/*.json")
+foreach(source ${MODULE_TRIGGER_FILES})
+    get_filename_component(name "${source}" NAME)
+    configure_file("${source}" "${MODULE_CONFIG_DIRECTORY}/${name}" COPYONLY)
+endforeach()
+
 # The hyperparameter metadata translations live beside the .conf files so the
 # client can find them through the same config directory.
 file(GLOB MODULE_I18N_FILES "${MODULE_CONFIG_SOURCE_DIRECTORY}/i18n/*.json")

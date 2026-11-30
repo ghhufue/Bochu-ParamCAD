@@ -97,16 +97,19 @@ class Renderer:
         # Mitsuba +X left, +Y up, +Z forward -> common +X right, +Y down, +Z forward.
         return self.mi.ScalarTransform4f(rig @ np.asarray(definition["device_to_rig"]) @ np.diag([-1, -1, 1, 1]))
 
+    def sensor(self, camera: dict):
+        return dict(type="perspective", fov=math.degrees(2 * math.atan(camera["width"] / (2 * camera["K"][0][0]))),
+                    fov_axis="x", near_clip=.001, far_clip=1e9,
+                    film=dict(type="hdrfilm", width=camera["width"], height=camera["height"], pixel_format="rgb",
+                              component_format="float32", rfilter=dict(type="box")),
+                    sampler=dict(type="independent", sample_count=self.samples))
+
     def scene(self, camera: dict, projector: dict, filter_type: str):
         if filter_type in self.scenes:
             return self.scenes[filter_type]
         mi = self.mi
         source = dict(type="scene", integrator=dict(type="path", max_depth=self.depth), surface=self.mesh,
-            sensor=dict(type="perspective", fov=math.degrees(2 * math.atan(camera["width"] / (2 * camera["K"][0][0]))),
-                fov_axis="x", near_clip=.001, far_clip=1e9,
-                film=dict(type="hdrfilm", width=camera["width"], height=camera["height"], pixel_format="rgb",
-                          component_format="float32", rfilter=dict(type="box")),
-                sampler=dict(type="independent", sample_count=self.samples)),
+            sensor=self.sensor(camera),
             projection=dict(type="projector", fov=math.degrees(2 * math.atan(projector["width"] / (2 * projector["K"][0][0]))),
                 fov_axis="x", irradiance=dict(type="bitmap", raw=True, filter_type=filter_type, wrap_mode="clamp",
                     bitmap=mi.Bitmap(np.ones((projector["height"], projector["width"], 3), np.float32))),
@@ -119,6 +122,8 @@ class Renderer:
         return scene
 
     def render(self):
+        if self.capture["schema"] == "paramcad.rgb.capture":
+            return self.render_photos()
         mi = self.mi
         count = 0
         group = 0
@@ -166,6 +171,42 @@ class Renderer:
                     emit("frame", station=station_index, exposure=exposure_index, pattern=pattern_index,
                          image=relative, completed=count)
         emit("complete", frames=count)
+        return 0
+
+    def render_photos(self):
+        mi = self.mi
+        camera = self.calibration["devices"]["camera"]
+        light = self.scene_description["lighting"]
+        distance = light["reference_distance_mm"]
+        transform = mi.ScalarTransform4f
+        for index, station in enumerate(self.capture["stations"]):
+            if (self.root / ".render-cancel").exists():
+                emit("cancelled")
+                return 3
+            rig = np.asarray(station["rig_to_world"])
+            position, right, up, forward = rig[:3, 3], rig[:3, 0], -rig[:3, 1], rig[:3, 2]
+            target = position + distance * forward
+            source = position + distance * (-.6 * right + .75 * up)
+            size = .42 * distance
+            key = transform().look_at(origin=source.tolist(), target=target.tolist(), up=up.tolist())
+            sensor = self.sensor(camera)
+            sensor["to_world"] = self.transform(camera, rig)
+            scene = mi.load_dict(dict(type="scene", integrator=dict(type="path", max_depth=self.depth), surface=self.mesh,
+                sensor=sensor, environment=dict(type="constant", radiance=dict(type="rgb", value=[light["ambient"]] * 3)),
+                softbox=dict(type="rectangle", to_world=key @ transform().scale([size, size, 1]),
+                             emitter=dict(type="area", radiance=dict(type="rgb", value=[light["intensity"]] * 3)))))
+            radiance = np.asarray(mi.render(scene, spp=self.samples, seed=(self.seed + index) % (2**32)), np.float32)
+            if not np.isfinite(radiance).all():
+                raise StructuredLightError("Renderer produced non-finite radiance")
+            linear_rgb = np.clip(radiance, 0, 1)
+            srgb = np.where(linear_rgb <= .0031308, 12.92 * linear_rgb, 1.055 * linear_rgb ** (1 / 2.4) - .055)
+            image = f"shot_{index:03}.png"
+            ok, png = cv2.imencode(".png", np.rint(srgb[..., ::-1] * 255).astype(np.uint8))
+            if not ok:
+                raise StructuredLightError(f"Cannot encode frame {image}")
+            png.tofile(self.root / image)
+            emit("frame", station=index, exposure=0, pattern=0, image=image, completed=index + 1)
+        emit("complete", frames=len(self.capture["stations"]))
         return 0
 
 

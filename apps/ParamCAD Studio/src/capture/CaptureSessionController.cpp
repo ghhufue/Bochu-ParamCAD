@@ -36,7 +36,7 @@ bool CaptureSessionController::start(RenderJob job) {
     if(directory.exists() && !directory.entryList(QDir::AllEntries|QDir::NoDotAndDotDot|QDir::Hidden).isEmpty()) {
         m_error="Acquisition directory must be empty";return false;
     }
-    if(!QDir().mkpath(job.directory+"/patterns") || !QDir().mkpath(job.directory+"/assets")) {
+    if(!QDir().mkpath(job.directory+"/assets") || (!job.rgbPhotos && !QDir().mkpath(job.directory+"/patterns"))) {
         m_error="Cannot create acquisition directory";return false;
     }
     int mapIndex=0;
@@ -77,6 +77,27 @@ bool CaptureSessionController::start(RenderJob job) {
         {"exposures",exposures},{"stations",stations},
         {"pattern_set",QJsonObject{{"width",m_job.projector.width},{"height",m_job.projector.height},
             {"phase_steps",m_job.phaseSteps},{"period",m_job.phasePeriod},{"patterns",patterns}}}};
+    if (m_job.rgbPhotos) {
+        m_manifest["schema"] = "paramcad.rgb.capture";
+        m_manifest["intensity_encoding"] = "srgb_uint8";
+        m_manifest.remove("pattern_set");
+        m_manifest.remove("exposures");
+        for (int i = 0; i < stations.size(); ++i) {
+            auto station = stations[i].toObject();
+            station.remove("projector_id");
+            stations[i] = station;
+        }
+        m_manifest["stations"] = stations;
+        auto rendering = m_backend->capabilities();
+        rendering["linear_float_images"] = false;
+        rendering["intensity_encoding"] = "srgb_uint8";
+        rendering["quantization"] = "IEC sRGB transfer of clipped linear radiance";
+        rendering["seed_schedule"] = "seed + station index";
+        rendering["ambient_model"] = "constant environment and area light";
+        rendering.remove("float_image_encoding");
+        rendering.remove("filter");
+        m_manifest["rendering"] = rendering;
+    }
     if(!saveManifest())return false;
     m_running=true;event("started",{{"total",static_cast<int>(m_frames.size())}});
     m_backend->start(m_job);
@@ -95,6 +116,14 @@ void CaptureSessionController::onFrame(int station,int exposure,int pattern,cons
     if(hash.size()!=64) {m_error="Captured frame is missing or unreadable";m_backend->cancel();return;}
     auto stations=m_manifest["stations"].toArray();auto entry=stations[station].toObject();
     auto frames=entry["frames"].toArray();
+    if (m_job.rgbPhotos) {
+        frames.append(QJsonObject{{"image",relativeImage},{"sha256",hash},{"status","complete"}});
+        entry["frames"] = frames;
+        stations[station] = entry;
+        m_manifest["stations"] = stations;
+        ++m_count;
+        return;
+    }
     frames.append(QJsonObject{{"pattern_id",m_job.patterns[pattern].id},{"exposure_id",QString::number(exposure)},
         {"exposure",m_job.exposures[exposure]},{"image",relativeImage},{"sha256",hash},{"status","complete"}});
     if(m_backend->capabilities()["linear_float_images"].toBool()) {

@@ -2,7 +2,7 @@
 
 所属主线：[模块4：多体分组与闭合](/modules/point-cloud-to-cad)。这里将面片组织成部件，与[模块1的曲面分割](/modules/surface-detection)区分；本路径会独立提取面片。闭合失败后的程序拟合见[投影回退](/modules/projection-fitting)。
 
-> **当前路径状态**：默认自动重建已经改为[表面场景与实体推断](/algorithms/solid-inference)，不再自动进入本页描述的装配链。旧链保留为显式选项：离线 CLI 使用 `pcad reconstruct cad --offline ... --legacy-assembly`；`pcad assemble` 仍可直接运行本模块做独立分析。Studio 的默认「重建 CAD」和在线命令不会启用旧装配，也不会在实体推断失败后自动回退。
+> 装配流程由离线命令 `pcad reconstruct cad --offline ... --legacy-assembly` 显式启用。`pcad assemble` 可独立分析分组与闭合。Studio 和 CLI 的默认 CAD 路线见[闭合 B-Rep 重建与检查](/modules/closed-brep)。
 
 ## 职责与入口
 
@@ -107,7 +107,7 @@
 
 ## 已知限制
 
-- 本路径现在只在离线 CLI 显式启用 `--legacy-assembly` 时进入生产重建；默认实体推断失败不会自动回退到这里。依赖本路径专用闭合能力的零件需要显式选择 legacy，或单独运行 `pcad assemble` 做对照。
+- 依赖本路径专用闭合能力的零件可显式选择 `--legacy-assembly`，或单独运行 `pcad assemble` 做对照。
 - 分解是纯观测的凸面片方法，凹部件、接触面和被遮挡的内部结构可能保持歧义，不能保证恢复原始装配实例。
 - 闭合要求每个参与面片有闭合的有限轮廓，且共享边被相邻面一致使用；缺一个端面通常表现为开边，不会被观测凸包自动补成实体。
 - 工作点上限为 200000，超过后按坐标哈希截断；极小特征可能在采样阶段丢失，分解结果依赖截断后的采样。

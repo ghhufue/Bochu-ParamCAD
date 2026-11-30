@@ -60,7 +60,7 @@ struct CadReconstructionResult
     std::size_t skippedInvalidObservations = 0;
 };
 
-QJsonObject closedBrepReport(const reconstruction::ClosedBrepResult& result);
+QJsonObject closedBrepReport(const reconstruction::ClosedBrepResult& result, bool includeDetails = false);
 
 // Computes a candidate from an owned input snapshot. No view or modeling document
 // is accessed by the worker; the workspace decides whether to commit the result.

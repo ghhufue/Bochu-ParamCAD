@@ -174,7 +174,7 @@ bool StepModelLoader::load(const QString& filePath, LoadedModel& model,
         // by its centre of mass, because the viewport orbits and frames around
         // the origin: a model left off it would swing around empty space instead
         // of turning in place.
-        moveCentroidToOrigin(shape);
+        if (m_placement == Placement::CenterAtOrigin) moveCentroidToOrigin(shape);
 
         // Everything validated, so the caller's model is only now replaced.
         LoadedModel loaded;

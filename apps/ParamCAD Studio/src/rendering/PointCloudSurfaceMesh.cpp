@@ -346,14 +346,36 @@ PointCloudSurfaceMesh meshPointCloudSurface(const PointCloudRegion& region,
     if(triangulation.dimension()!=2)return {};
     // Alpha filtering preserves holes, concavities and separate islands. A
     // convex hull would fill all of them and misrepresent the detected surface.
+    const bool cylinder = chart.kind == "cylinder";
+    std::vector<double> angularSteps, axialSteps;
     for(auto v=triangulation.finite_vertices_begin();v!=triangulation.finite_vertices_end();++v) {
         std::vector<double> distances;auto adjacent=triangulation.incident_vertices(v),end=adjacent;
+        double angularStep = INFINITY, axialStep = INFINITY;
         if(adjacent!=0)do {
-            if(!triangulation.is_infinite(adjacent))distances.push_back(CGAL::to_double(CGAL::squared_distance(v->point(),adjacent->point())));
+            if(triangulation.is_infinite(adjacent))continue;
+            distances.push_back(CGAL::to_double(CGAL::squared_distance(v->point(),adjacent->point())));
+            if (cylinder) {
+                const double du = std::abs(adjacent->point().x() - v->point().x());
+                const double dv = std::abs(adjacent->point().y() - v->point().y());
+                if (du >= dv && du > 0) angularStep = std::min(angularStep, du);
+                if (dv >= du && dv > 0) axialStep = std::min(axialStep, dv);
+            }
         }while(++adjacent!=end);
         std::sort(distances.begin(),distances.end());
         v->info().spacing2=distances.front();
+        if (std::isfinite(angularStep)) angularSteps.push_back(angularStep);
+        if (std::isfinite(axialStep)) axialSteps.push_back(axialStep);
     }
+    // Cylinders can be sampled at different rates along the axis and around
+    // the arc. Bound both chart jumps using observed neighbor spacing so the
+    // periodic triangulation still joins real seams without filling empty arcs.
+    const auto maximumStep = [&](std::vector<double>& steps) {
+        if (steps.empty()) return std::numeric_limits<double>::infinity();
+        const auto upper = steps.begin() + 3 * steps.size() / 4;
+        std::nth_element(steps.begin(), upper, steps.end());
+        return 2 * settings.curvedAlphaRadiusMultiplier * *upper;
+    };
+    const double maxAngularStep = maximumStep(angularSteps), maxAxialStep = maximumStep(axialSteps);
     std::set<std::array<vtkIdType,3>> emitted;
     for(auto face=triangulation.finite_faces_begin();face!=triangulation.finite_faces_end();++face) {
         const auto a=face->vertex(0),b=face->vertex(1),c=face->vertex(2);
@@ -368,12 +390,11 @@ PointCloudSurfaceMesh meshPointCloudSurface(const PointCloudRegion& region,
         std::sort(local.begin(),local.end());
         const double spacing2=local[0];
         const double alpha=4*settings.curvedAlphaRadiusMultiplier*settings.curvedAlphaRadiusMultiplier;
-        // A cylinder is parameterized on an unwrapped periodic rectangle. Its
-        // nearest-neighbour spacing is distorted near the seam, so the generic
-        // curved alpha test incorrectly removes valid side-wall triangles and
-        // renders holes through a continuous cylinder. The detector already
-        // validated the cylindrical support and angular coverage.
-        if(area2<=0 || (chart.kind!="cylinder" && ab*bc*ca>alpha*spacing2*area2*area2))continue;
+        if(area2<=0 || (!cylinder && ab*bc*ca>alpha*spacing2*area2*area2))continue;
+        if (cylinder && (std::max({a->point().x(), b->point().x(), c->point().x()}) -
+                         std::min({a->point().x(), b->point().x(), c->point().x()}) > maxAngularStep ||
+                         std::max({a->point().y(), b->point().y(), c->point().y()}) -
+                         std::min({a->point().y(), b->point().y(), c->point().y()}) > maxAxialStep))continue;
         std::array<vtkIdType,3> ids{a->info().index,b->info().index,c->info().index};
         if(ids[0]==ids[1]||ids[1]==ids[2]||ids[2]==ids[0])continue;
         auto key=ids;std::sort(key.begin(),key.end());

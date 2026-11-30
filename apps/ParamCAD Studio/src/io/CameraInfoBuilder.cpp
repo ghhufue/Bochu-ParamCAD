@@ -311,8 +311,8 @@ QString cameraSignature(const PreparedImage& image)
         .arg(image.fieldOfViewDeg, 0, 'g', 17);
 }
 
-bool writeCameraInfo(const QString& path, const std::vector<PreparedImage>& images,
-                     const std::vector<QString>& cameraKeys, QString& error)
+QJsonObject cameraInfo(const std::vector<PreparedImage>& images,
+                       const std::vector<QString>& cameraKeys)
 {
     QJsonObject cameras;
     for (const QString& key : cameraKeys) {
@@ -364,20 +364,7 @@ bool writeCameraInfo(const QString& path, const std::vector<PreparedImage>& imag
         entries.append(entry);
     }
 
-    QJsonObject root;
-    root.insert(QStringLiteral("cameras"), cameras);
-    root.insert(QStringLiteral("images"), entries);
-
-    QFile file(path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        error = QCoreApplication::translate("CameraInfoBuilder", "无法打开 %1 进行写入：%2").arg(path, file.errorString());
-        return false;
-    }
-    if (file.write(QJsonDocument(root).toJson(QJsonDocument::Indented)) == -1) {
-        error = QCoreApplication::translate("CameraInfoBuilder", "无法写入 %1").arg(path);
-        return false;
-    }
-    return true;
+    return {{"cameras", cameras}, {"images", entries}};
 }
 
 } // namespace
@@ -401,13 +388,39 @@ CameraInfoBuildResult CameraInfoBuilder::build(const QString& imageDirectory,
                                                QString& error)
 {
     error.clear();
+    QJsonObject output;
+    auto result = readCapture(imageDirectory, output);
+    if (result.totalImages < 2) {
+        result.built = false;
+        result.posedImages = 0;
+        result.cameraMode = QStringLiteral("estimated");
+        result.skipReason = QCoreApplication::translate("CameraInfoBuilder", "图像数量不足");
+    }
+    if (!result.built) return result;
+    QFile file(outputJsonPath);
+    const auto data = QJsonDocument(output).toJson(QJsonDocument::Indented);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        error = QCoreApplication::translate("CameraInfoBuilder", "无法打开 %1 进行写入：%2").arg(outputJsonPath, file.errorString());
+    } else if (file.write(data) != data.size()) {
+        error = QCoreApplication::translate("CameraInfoBuilder", "无法写入 %1").arg(outputJsonPath);
+    }
+    if (!error.isEmpty()) {
+        result.built = false;
+        result.posedImages = 0;
+        result.cameraMode = QStringLiteral("estimated");
+    }
+    return result;
+}
 
+CameraInfoBuildResult CameraInfoBuilder::readCapture(const QString& imageDirectory, QJsonObject& output)
+{
+    output = {};
     CameraInfoBuildResult result;
     const QStringList names = findImages(imageDirectory);
     result.totalImages = names.size();
     result.cameraMode = QStringLiteral("estimated");
 
-    if (names.size() < 2) {
+    if (names.isEmpty()) {
         result.skipReason = QCoreApplication::translate("CameraInfoBuilder", "图像数量不足");
         return result;
     }
@@ -495,10 +508,7 @@ CameraInfoBuildResult CameraInfoBuilder::build(const QString& imageDirectory,
         image.cameraKey = key;
     }
 
-    if (!writeCameraInfo(outputJsonPath, prepared, cameraKeys, error)) {
-        return result;
-    }
-
+    output = cameraInfo(prepared, cameraKeys);
     result.built = true;
     result.posedImages = static_cast<int>(prepared.size());
     result.cameraMode = QStringLiteral("provided");

@@ -1,0 +1,96 @@
+{
+  "parameters": [
+    {
+      "key": "model",
+      "label": "STEP model",
+      "type": "path",
+      "pass": "positional",
+      "filters": "STEP models (*.step *.stp)",
+      "description": "Select the STEP solid to sample."
+    },
+    {
+      "key": "output",
+      "label": "Output directory",
+      "type": "path",
+      "mode": "directory",
+      "omitValue": "",
+      "placeholder": "Automatic run directory",
+      "description": "Use a new or empty directory. Leave blank to create a timestamped run."
+    },
+    {
+      "key": "spacing",
+      "label": "Nominal spacing",
+      "type": "double",
+      "default": 0,
+      "minimum": 0,
+      "omitValue": 0,
+      "step": 0.1,
+      "decimals": 4,
+      "suffix": " mm",
+      "specialValueText": "Not specified",
+      "description": "Specify spacing or density. The script uses 0.5 mm when both are unspecified."
+    },
+    {
+      "key": "density",
+      "label": "Point density",
+      "type": "double",
+      "default": 0,
+      "minimum": 0,
+      "omitValue": 0,
+      "step": 0.5,
+      "decimals": 4,
+      "suffix": " pts/mm²",
+      "specialValueText": "Not specified",
+      "description": "Specify density or spacing. The script uses 4 points/mm² when both are unspecified."
+    },
+    {
+      "key": "sampling-seed",
+      "label": "Sampling seed",
+      "type": "double",
+      "default": 4500,
+      "minimum": 0,
+      "maximum": 4294967295,
+      "step": 1,
+      "decimals": 0,
+      "description": "Repeat a seed to reproduce the same sample positions."
+    },
+    {
+      "key": "noise",
+      "label": "XYZ noise σ",
+      "type": "double",
+      "default": 0,
+      "minimum": 0,
+      "step": 0.01,
+      "decimals": 4,
+      "suffix": " mm",
+      "description": "Standard deviation of Gaussian position noise. A positive value also saves a noisy PLY."
+    },
+    {
+      "key": "noise-seed",
+      "label": "Noise seed",
+      "type": "double",
+      "default": 4500,
+      "minimum": 0,
+      "maximum": 4294967295,
+      "step": 1,
+      "decimals": 0,
+      "description": "Seed for the Gaussian position noise."
+    },
+    {
+      "key": "preserve-edges",
+      "label": "Include edge samples",
+      "type": "bool",
+      "default": false,
+      "description": "Sample the STEP topology edges in addition to the face interiors."
+    },
+    {
+      "key": "executable",
+      "label": "Native sampler",
+      "type": "path",
+      "filters": "Executables (*.exe)",
+      "omitValue": "",
+      "placeholder": "Default validation executable",
+      "description": "Optional path to a built cad_reconstruction_validation executable."
+    }
+  ]
+}

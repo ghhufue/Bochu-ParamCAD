@@ -13,6 +13,8 @@ class QLabel;
 class QLineEdit;
 class QPushButton;
 class QComboBox;
+class QScrollArea;
+class QSlider;
 class QSpinBox;
 class QStackedWidget;
 class QTabWidget;
@@ -46,20 +48,23 @@ public:
     void clearBoundaryInspection();
     void configureContourFit(double spacing, bool knownUnits);
     void setContourFitState(bool busy, bool ready, const QString& message = {});
+    void setContourConfirmed(bool confirmed);
+    void setPhotoEvidenceState(bool busy, bool ready, const QString& status);
 
 signals:
     void showAllBoundariesChanged(bool enabled);
     void automaticSurfaceDisplayChanged(bool enabled);
     void regionSurfaceDisplayRequested(int region, bool enabled);
     void boundaryInspectionRequested(int region);
+    void photoDetectionRequested();
+    void facePhotoInspectionRequested(int region);
     void boundaryInspectionLayersChanged(bool points, bool surface, bool outerRings, bool innerRings);
     void boundaryInspectionCloseRequested();
     void contourFitSettingsChanged();
     void contourFitRequested(double tolerance, int maximumEdges, bool recognizeCircles,
                              bool engineering, double maximumLineTolerance, double circleTolerance);
     void contourSketchRequested();
-    void detectRequested();
-    void reconstructRequested();
+    void contourConfirmationChanged(bool confirmed);
     void cancelCadRequested();
     void inferRequested();
     void refitRequested(int id);
@@ -83,8 +88,10 @@ signals:
     void analysisExportRequested();
 
 private:
+    enum class CollectionSort { Id, Confidence, Area };
     int selectedRegion() const;
     int selectedRelation() const;
+    void applyCollectionOrder();
     void updateActions();
     void setCloudAvailable(bool available);
     void createRegion();
@@ -109,11 +116,19 @@ private:
     bool m_busy = false;
     bool m_analysisExportBusy = false;
     bool m_boundaryActive = false;
+    bool m_photoBusy = false;
+    bool m_photosReady = false;
     QTabWidget* m_pages;
     QStackedWidget* m_boundaryPage;
     QWidget* m_boundaryInspection;
     QWidget* m_junctionPanel = nullptr;
-    QWidget* m_cloudActions;
+    QToolButton* m_advancedToggle;
+    QScrollArea* m_advancedScroll;
+    QComboBox* m_collectionSort;
+    QSlider* m_confidenceCutoff;
+    QLabel* m_confidenceCutoffValue;
+    CollectionSort m_collectionSortMode = CollectionSort::Id;
+    double m_confidenceThreshold = 0.0;
     QLabel* m_boundarySummary;
     QPushButton* m_closeBoundary;
     std::array<QCheckBox*, 4> m_boundaryLayers;
@@ -127,8 +142,11 @@ private:
     QDoubleSpinBox* m_contourLineTolerance;
     QDoubleSpinBox* m_contourCircleTolerance;
     QLabel* m_contourStatus;
+    QLabel* m_photoStatus;
+    QPushButton* m_detectPhotoEdges;
     QPushButton* m_fitContour;
     QPushButton* m_createContourSketch;
+    QPushButton* m_confirmContour;
     double m_contourSpacing = 0;
     QTreeWidget* m_tree;
     QTreeWidget* m_relationTree;
@@ -143,11 +161,8 @@ private:
     QCheckBox* m_automaticSurfaces;
     QDoubleSpinBox* m_relationTolerance;
     QDoubleSpinBox* m_angleTolerance;
-    QPushButton* m_detect;
     QPushButton* m_cancelCad;
     QPushButton* m_infer;
-    QToolButton* m_reconstruct;
-    QAction* m_reconstructAction;
     QAction* m_analysisExportAction;
     QAction* m_newRegion;
     QAction* m_unassign;
@@ -156,6 +171,7 @@ private:
     QAction* m_showSurface;
     QAction* m_showPoints;
     QAction* m_inspectBoundary;
+    QAction* m_inspectPhotos;
     QAction* m_append;
     QAction* m_replace;
     QAction* m_removeRegion;

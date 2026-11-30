@@ -262,6 +262,15 @@ qt_add_executable(CadPointCloudClient WIN32
     src/app/ParametricModelingTab.cpp
     src/app/PlanarJunctionPanel.h
     src/app/PlanarJunctionPanel.cpp
+    src/app/FacePhotoDialog.h
+    src/app/FacePhotoDialog.cpp
+    src/app/FacePhotoVisibility.h
+    src/app/FacePhotoVisibility.cpp
+    src/app/ImageEvidenceDetector.h
+    src/io/CalibratedPhotoSet.h
+    src/io/CalibratedPhotoSet.cpp
+    src/io/PreparedPhotoEdges.h
+    src/io/PreparedPhotoEdges.cpp
     src/app/PointCloudWorkspaceCommands.cpp
     src/cli/CommandProtocol.cpp src/cli/CommandProtocol.h
     src/cli/StudioCommandServer.cpp src/cli/StudioCommandServer.h
@@ -375,6 +384,8 @@ qt_add_executable(CadPointCloudClient WIN32
     src/ui/panels/PropertyPanel.cpp
     src/ui/panels/PointCloudPanel.h
     src/ui/panels/PointCloudPanel.cpp
+    src/ui/panels/ExternalTriggerPanel.h
+    src/ui/panels/ExternalTriggerPanel.cpp
     src/ui/panels/PointCloudRelationsPanel.h
     src/ui/panels/PointCloudRelationsPanel.cpp
     src/ui/panels/CameraPanel.h
@@ -507,10 +518,11 @@ if(CAD_CLIENT_BUILD_CAPTURE_TESTS)
     get_target_property(CAPTURE_CLIENT_TEST_SOURCES CadPointCloudClient SOURCES)
     list(REMOVE_ITEM CAPTURE_CLIENT_TEST_SOURCES src/main.cpp)
     add_executable(structured_light_client_test tests/structured_light_client_test.cpp ${CAPTURE_CLIENT_TEST_SOURCES})
-    target_include_directories(structured_light_client_test PRIVATE src)
+    target_include_directories(structured_light_client_test PRIVATE src "${PARAMCAD_BUILD_INFO_DIR}")
+    add_dependencies(structured_light_client_test paramcad_build_info)
     target_link_directories(structured_light_client_test PRIVATE ${OpenCASCADE_LIBRARY_DIR})
     target_link_libraries(structured_light_client_test PRIVATE ParamCADCapture ParamCADSurfaceMeshing
-        ContourFitting::ContourFitting Qt6::Core Qt6::Gui Qt6::Widgets
+        ParamCADReconstructionCache ContourFitting::ContourFitting Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network
         ${VTK_LIBRARIES} CadModelCore::CadModelCore GeometricReconstruction::GeometricReconstruction
         TKDE TKXSBase TKDESTEP TKMesh)
     vtk_module_autoinit(TARGETS structured_light_client_test MODULES ${VTK_LIBRARIES})
@@ -815,6 +827,9 @@ if(CAD_CLIENT_BUILD_TESTS)
             ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:CadPointCloudClient>")
     endforeach()
     set_tests_properties(workspace_interaction_test PROPERTIES TIMEOUT 120)
+    add_test(NAME confirmed_contour_brep_test COMMAND point_cloud_interaction_test --confirmed-contour-smoke)
+    set_tests_properties(confirmed_contour_brep_test PROPERTIES TIMEOUT 90
+        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:CadPointCloudClient>")
     if(CAD_CLIENT_BUILD_MODULE_CLIS)
         set_tests_properties(cli_workspace_interaction_test PROPERTIES TIMEOUT 120)
         add_executable(cli_transport_test tests/cli_transport_test.cpp src/cli/CommandProtocol.cpp src/cli/StudioCommandServer.cpp)
@@ -849,6 +864,18 @@ if(CAD_CLIENT_BUILD_TESTS)
         target_compile_options(camera_info_builder_test PRIVATE /W4 /permissive- /utf-8)
     endif()
     add_test(NAME camera_info_builder_test COMMAND camera_info_builder_test)
+
+    add_executable(face_photo_visibility_test tests/face_photo_visibility_test.cpp
+        src/app/FacePhotoVisibility.cpp src/io/CalibratedPhotoSet.cpp src/io/CameraInfoBuilder.cpp)
+    target_include_directories(face_photo_visibility_test PRIVATE src ../../core/parametric_modeling/include)
+    target_link_libraries(face_photo_visibility_test PRIVATE
+        Qt6::Core Qt6::Gui VTK::CommonCore VTK::CommonDataModel)
+    if(MSVC)
+        target_compile_options(face_photo_visibility_test PRIVATE /W4 /permissive- /utf-8)
+    endif()
+    add_test(NAME face_photo_visibility_test COMMAND face_photo_visibility_test)
+    set_tests_properties(face_photo_visibility_test PROPERTIES ENVIRONMENT_MODIFICATION
+        "PATH=path_list_prepend:$<TARGET_FILE_DIR:CadPointCloudClient>")
 
     add_executable(point_cloud_io_test
         tests/point_cloud_io_test.cpp
@@ -903,6 +930,23 @@ if(CAD_CLIENT_BUILD_TESTS)
         ENVIRONMENT_MODIFICATION
             "PATH=path_list_prepend:${OpenCASCADE_BINARY_DIR}"
     )
+
+    # The trigger front end must build its fields from external JSON and pass
+    # them to the script; the test writes both fixtures at run time.
+    add_executable(external_trigger_panel_test
+        tests/external_trigger_panel_test.cpp
+        src/ui/panels/ExternalTriggerPanel.cpp
+        src/app/ProjectPaths.cpp
+    )
+    target_include_directories(external_trigger_panel_test PRIVATE src)
+    target_link_libraries(external_trigger_panel_test PRIVATE Qt6::Core Qt6::Widgets
+        GeometricReconstruction::GeometricReconstruction)
+    if(MSVC)
+        target_compile_options(external_trigger_panel_test PRIVATE /W4 /permissive- /utf-8)
+    endif()
+    add_test(NAME external_trigger_panel_test COMMAND external_trigger_panel_test)
+    set_tests_properties(external_trigger_panel_test PROPERTIES TIMEOUT 60
+        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:CadPointCloudClient>")
 
     # Language resolution order (--lang, environment, stored preference) and
     # the normalization used by the Settings > Language menu.

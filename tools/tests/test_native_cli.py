@@ -51,7 +51,16 @@ class NativeCliTests(unittest.TestCase):
         self.assertTrue(result["cad_constructed"])
         self.assertTrue(result["history_free"])
         self.assertEqual(result["features"], 0)
-        self.assertEqual(result["brep_quality"]["free_edge_count"], 0)
+        quality = result["brep_quality"]
+        self.assertEqual(quality["free_edge_count"], 0)
+        attempt = quality["attempts"][quality["preferred_attempt"] - 1]
+        self.assertEqual(attempt["stage"], "validated")
+        self.assertEqual(len(attempt["cells"]), quality["sub_solid_count"])
+        self.assertEqual(attempt["inside_component_count"], 1)
+        self.assertTrue(any(face["cutting_face_ids"] for face in attempt["shared_faces"]))
+        coverage = quality["surface_coverage"]
+        self.assertGreater(coverage["covered_area_fraction"], 0.95)
+        self.assertAlmostEqual(sum(face["area_mm2"] for face in coverage["faces"]), coverage["surface_area_mm2"])
         self.assertTrue(result["project_round_trip_verified"])
         self.assertTrue(result["step_round_trip_verified"])
         self.assertTrue(result["brep_round_trip_verified"])

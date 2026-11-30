@@ -143,6 +143,8 @@ private:
     QAction* m_openModelingTabAction = nullptr;
     QAction* m_captureToolAction = nullptr;
     QAction* m_reconstructToolAction = nullptr;
+    QAction* m_externalTriggerAction = nullptr;
+    QAction* m_buildBoundaryFittingDatasetAction = nullptr;
     QAction* m_analyzeCadSurfacesAction = nullptr;
     QAction* m_reconstructCadAction = nullptr;
     QAction* m_cadWithoutProjectionAction = nullptr;

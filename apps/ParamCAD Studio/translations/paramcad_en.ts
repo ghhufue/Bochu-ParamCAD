@@ -193,6 +193,34 @@
 </context>
 <context>
     <name>CapturePanel</name>
+    <message><source>拍摄模式</source><translation>Capture Mode</translation></message>
+    <message><source>结构光扫描</source><translation>Structured Light</translation></message>
+    <message><source>批量拍摄距离</source><translation>Batch Capture Distance</translation></message>
+    <message><source>拍摄球面视角</source><translation>Capture Spherical Views</translation></message>
+    <message><source>拍摄覆盖预览</source><translation>Capture Coverage Preview</translation></message>
+    <message><source>计算覆盖</source><translation>Calculate Coverage</translation></message>
+    <message><source>清除预览</source><translation>Clear Preview</translation></message>
+    <message><source>估算多站扫描中相机可见且投影器可照到的区域。</source><translation>Estimate where the camera can see and the projector can illuminate in the multi-station scan.</translation></message>
+    <message><source>估算球面拍摄计划中各视角能看到的区域。</source><translation>Estimate the areas visible from each planned spherical view.</translation></message>
+    <message><source>正在估算模型表面的拍摄覆盖…</source><translation>Estimating model surface coverage...</translation></message>
+    <message><source>已检查 %1 个视角。</source><translation>Views checked: %1.</translation></message>
+    <message><source>约 %1% 的表面为零覆盖（红色）。</source><translation>About %1% of the surface has zero coverage (red).</translation></message>
+    <message><source>零覆盖区域（红色）不足表面积的 0.01%。</source><translation>Less than 0.01% of the surface has zero coverage (red).</translation></message>
+    <message><source>所有采样区域均有覆盖。</source><translation>All sampled areas are covered.</translation></message>
+    <message><source>&lt;span style='color:%1'&gt;0 次&lt;/span&gt;　&lt;span style='color:%2'&gt;1 次&lt;/span&gt;</source><translation>&lt;span style='color:%1'&gt;0 views&lt;/span&gt;　&lt;span style='color:%2'&gt;1 view&lt;/span&gt;</translation></message>
+    <message><source>　→　&lt;span style='color:%1'&gt;%2 次&lt;/span&gt;</source><translation>　→　&lt;span style='color:%1'&gt;%2 views&lt;/span&gt;</translation></message>
+    <message><source>输出宽度</source><translation>Output Width</translation></message>
+    <message><source>输出高度</source><translation>Output Height</translation></message>
+    <message><source>拍摄对象</source><translation>Capture Source</translation></message>
+    <message><source>选择 STEP…</source><translation>Choose STEP...</translation></message>
+    <message><source>使用主视图</source><translation>Use Main View</translation></message>
+    <message><source>主视图</source><translation>Main View</translation></message>
+    <message><source>渲染方式</source><translation>Rendering</translation></message>
+    <message><source>VTK · 客户端预览</source><translation>VTK · Client Preview</translation></message>
+    <message><source>普通照片环境光</source><translation>Ambient Light for Photos</translation></message>
+    <message><source>取消拍摄</source><translation>Cancel Capture</translation></message>
+    <message><source>共 62 个视角：经度每 30°，纬度取 -60°、-30°、0°、+30°、+60°，另加一个顶视图和一个底视图。</source><translation>62 views: longitude every 30°, latitudes -60°, -30°, 0°, +30°, +60°, and top and bottom views.</translation></message>
+    <message><source>普通照片的输出尺寸与「渲染」页同步。</source><translation>Photo dimensions are shared with the Render page.</translation></message>
     <message>
         <location filename="../src/ui/panels/CapturePanel.cpp" line="24"/>
         <source>浏览…</source>
@@ -1059,6 +1087,21 @@
 </context>
 <context>
     <name>MainWindow</name>
+    <message><source>拍摄 STEP…</source><translation>Capture STEP...</translation></message>
+    <message><source>打开拍摄页，可为 STEP 模型拍摄带标定信息的照片</source><translation>Open the Capture page to take calibrated photos of a STEP model.</translation></message>
+    <message><source>STEP 拍摄预览</source><translation>STEP Capture Preview</translation></message>
+    <message><source>选择拍摄用的 STEP 模型</source><translation>Select a STEP Model to Capture</translation></message>
+    <message><source>已载入拍摄对象：%1</source><translation>Capture source loaded: %1</translation></message>
+    <message><source>请选择有可渲染曲面的 STEP 模型。</source><translation>Choose a STEP model with renderable surfaces.</translation></message>
+    <message><source>拍摄条件已变更，请重新计算覆盖。</source><translation>Capture conditions changed. Calculate coverage again.</translation></message>
+    <message><source>结构光拍摄需要透视相机。</source><translation>Structured-light capture requires a perspective camera.</translation></message>
+    <message><source>拍摄视口的尺寸无效。</source><translation>The capture viewport size is invalid.</translation></message>
+    <message><source>没有可用于覆盖预览的表面。</source><translation>No surfaces are available for the coverage preview.</translation></message>
+    <message><source>覆盖计算失败。</source><translation>Coverage calculation failed.</translation></message>
+    <message><source>正在准备真实渲染拍摄…</source><translation>Preparing path-traced capture...</translation></message>
+    <message><source>真实渲染拍摄：%1/%2 张</source><translation>Path-traced capture: %1/%2 photos</translation></message>
+    <message><source>真实渲染拍摄完成：%1</source><translation>Path-traced capture completed: %1</translation></message>
+    <message><source>真实渲染拍摄已取消</source><translation>Path-traced capture cancelled</translation></message>
     <message>
         <source>B-Rep 检查</source>
         <translation>B-Rep Inspection</translation>
@@ -1323,6 +1366,14 @@ Maximum deviation ≤ %3 %5, P95 deviation %4 %5</translation>
     <message>
         <source>已生成 %1 张轮廓草图。</source>
         <translation>Created %1 contour sketches.</translation>
+    </message>
+    <message>
+        <source>已确认 %1 个面片的重建轮廓。</source>
+        <translation>Confirmed reconstruction contours for %1 patches.</translation>
+    </message>
+    <message>
+        <source>已清除 %1 个面片修改前确认的轮廓。</source>
+        <translation>Cleared confirmed contours for %1 modified patches.</translation>
     </message>
     <message>
         <location filename="../src/app/MainWindow.cpp" line="316"/>
@@ -2157,6 +2208,14 @@ Executable path %7</translation>
     <message>
         <source>生成草图</source>
         <translation>Create Sketch</translation>
+    </message>
+    <message>
+        <source>用于闭合 B-Rep</source>
+        <translation>Use in Closed B-Rep</translation>
+    </message>
+    <message>
+        <source>撤销 B-Rep 轮廓确认</source>
+        <translation>Remove from Closed B-Rep</translation>
     </message>
     <message>
         <source> 源单位</source>
@@ -3132,6 +3191,8 @@ Set: %1</translation>
 </context>
 <context>
     <name>ReconstructPanel</name>
+    <message><source>降采样间距（mm）</source><translation>Downsampling Spacing (mm)</translation></message>
+    <message><source>降采样结果按间距缓存在原文件旁的 downsampled 目录。</source><translation>Downsampled clouds are cached by spacing in a downsampled folder beside the original file.</translation></message>
     <message>
         <location filename="../src/ui/panels/ReconstructPanel.cpp" line="28"/>
         <source>用于重建的多视角图像文件夹</source>
@@ -3243,6 +3304,7 @@ Set: %1</translation>
 </context>
 <context>
     <name>ReconstructionController</name>
+    <message><source>汇集扫描站点云</source><translation>Collecting Scan Station Points</translation></message>
     <message>
         <location filename="../src/app/ReconstructionController.cpp" line="200"/>
         <source>未使用相机元数据（%1）；将由 COLMAP 估计相机</source>
@@ -4140,6 +4202,9 @@ Full model rebuild validated; click &quot;Apply Preview&quot; to commit. The cha
 <context>
     <name>PointCloudRelationsPanel</name>
     <message><source>导出识别结果（AI 分析）…</source><translation>Export recognition results (AI analysis)…</translation></message>
+    <message><source>检测照片轮廓…</source><translation>Detect Photo Contours…</translation></message>
+    <message><source>照片</source><translation>Photos</translation></message>
+    <message><source>在照片中查看轮廓</source><translation>View Contour in Photos</translation></message>
     <message><source>面信息、点映射和原始点分开保存，附带按面查询脚本。</source><translation>Save surface metadata, point mappings and raw observations separately, with a surface inspection script.</translation></message>
 </context>
 
@@ -4156,6 +4221,21 @@ Full model rebuild validated; click &quot;Apply Preview&quot; to commit. The cha
 </context>
 <context>
     <name>PlanarJunctionPanel</name>
+    <message><source>在照片中定位面片…</source><translation>Locate Face in Photos…</translation></message>
+    <message><source>选择标定照片文件夹</source><translation>Select Calibrated Photo Folder</translation></message>
+    <message><source>已检测 %1 张照片。切到「集合」，右击面片查看轮廓。</source><translation>Detected contours in %1 photos. Switch to Sets and right-click a face to view them.</translation></message>
+    <message><source>正在检测照片轮廓…</source><translation>Detecting photo contours…</translation></message>
+    <message><source>正在匹配面片与照片中的检测轮廓…</source><translation>Matching the face to detected photo contours…</translation></message>
+    <message><source>这组照片里未找到该面片的可见区域。</source><translation>The face has no visible area in these photos.</translation></message>
+    <message><source>该面片在 %1 张照片中可见。</source><translation>The face is visible in %1 photos.</translation></message>
+    <message><source>
+仍可查看上一次成功检测的照片。</source><translation>
+Photos from the previous successful detection are still available.</translation></message>
+    <message><source>选择照片标定文件</source><translation>Select Photo Calibration</translation></message>
+    <message><source>照片标定和采集清单 (*.json)</source><translation>Photo Calibration and Capture Manifests (*.json)</translation></message>
+    <message><source>所选面片缺少受点云支持的有限网格。</source><translation>The selected face has no finite mesh supported by the point cloud.</translation></message>
+    <message><source>已检查 %1 张标定照片。</source><translation>Checked %1 calibrated photos.</translation></message>
+    <message><source>正在计算面片在照片中的投影与遮挡…</source><translation>Computing face projection and occlusion in photos…</translation></message>
     <message>
         <source>查看平面边界</source>
         <translation>Inspect Plane Boundary</translation>
@@ -4256,6 +4336,26 @@ Full model rebuild validated; click &quot;Apply Preview&quot; to commit. The cha
         <source>已拟合 %1 个面片，找到 %2 段交线。</source>
         <translation>Fitted %1 faces and found %2 intersection segments.</translation>
     </message>
+</context>
+<context>
+    <name>FacePhotoDialog</name>
+    <message><source>照片中的面片 · %1</source><translation>Face in Photos · %1</translation></message>
+    <message><source>%1% 可见</source><translation>%1% visible</translation></message>
+    <message><source>未投影到画幅内</source><translation>Outside the frame</translation></message>
+    <message><source>仅有边段采样</source><translation>Boundary samples only</translation></message>
+    <message><source>%1 (%2)</source><translation>%1 (%2)</translation></message>
+    <message><source>显示可见性叠图</source><translation>Show Visibility Overlay</translation></message>
+    <message><source>，轮廓未匹配</source><translation>, no contour matched</translation></message>
+    <message><source>显示检测轮廓</source><translation>Show Detected Contour</translation></message>
+    <message><source>图像检测轮廓</source><translation>Detected Photo Contour</translation></message>
+    <message><source>未匹配到可靠的图像轮廓。</source><translation>No reliable photo contour matched.</translation></message>
+    <message><source>匹配到 %1 个图像边缘像素。</source><translation>Matched %1 photo edge pixels.</translation></message>
+    <message><source>可见</source><translation>Visible</translation></message>
+    <message><source>遮挡</source><translation>Occluded</translation></message>
+    <message><source>未知</source><translation>Unknown</translation></message>
+    <message><source>无法读取标定照片：%1</source><translation>Cannot read calibrated photo: %1</translation></message>
+    <message><source>面片未投影到这张照片的画幅内。</source><translation>The face projects outside this photo.</translation></message>
+    <message><source>投影区域（原图像素）(%1, %2) – (%3, %4)。可见性根据现有点云与拟合面估计。</source><translation>Projection bounds (original pixels) (%1, %2) – (%3, %4). Visibility is estimated from the current cloud and fitted surfaces.</translation></message>
 </context>
 <context>
     <name>BrepInspectionTab</name>
@@ -4382,6 +4482,377 @@ Full model rebuild validated; click &quot;Apply Preview&quot; to commit. The cha
     <message>
         <source>%1 mm</source>
         <translation>%1 mm</translation>
+    </message>
+    <message>
+        <source>切分尝试</source>
+        <translation>Partition attempt</translation>
+    </message>
+    <message>
+        <source>选中的切分面</source>
+        <translation>Selected cutting face</translation>
+    </message>
+    <message>
+        <source>重建证据</source>
+        <translation>Reconstruction evidence</translation>
+    </message>
+    <message>
+        <source>尝试 %1 · %2 mm</source>
+        <translation>Attempt %1 · %2 mm</translation>
+    </message>
+    <message>
+        <source>全部切分面</source>
+        <translation>All cutting faces</translation>
+    </message>
+    <message>
+        <source>切分面 %1</source>
+        <translation>Cutting face %1</translation>
+    </message>
+    <message>
+        <source>切分面准备完成</source>
+        <translation>Cutting faces prepared</translation>
+    </message>
+    <message>
+        <source>空间划分完成</source>
+        <translation>Space partitioned</translation>
+    </message>
+    <message>
+        <source>Cell 分类完成</source>
+        <translation>Cells classified</translation>
+    </message>
+    <message>
+        <source>内部 Cell 合并完成</source>
+        <translation>Inside cells merged</translation>
+    </message>
+    <message>
+        <source>最终表面构建完成</source>
+        <translation>Final surface built</translation>
+    </message>
+    <message>
+        <source>质检通过</source>
+        <translation>Quality checks passed</translation>
+    </message>
+    <message>
+        <source>外部锚点 %1 · Cell 连通分量 %2 · 内部连通分量 %3 · 共享面 %4</source>
+        <translation>Exterior anchors %1 · Cell components %2 · Inside components %3 · Shared faces %4</translation>
+    </message>
+    <message>
+        <source>轮廓缝合 · 已确认面 %1 · 推断侧壁 %2 · 未闭合边 %3</source>
+        <translation>Contour sewing · Confirmed faces %1 · Inferred side faces %2 · Open edges %3</translation>
+    </message>
+    <message>
+        <source>平面</source>
+        <translation>Plane</translation>
+    </message>
+    <message>
+        <source>圆柱</source>
+        <translation>Cylinder</translation>
+    </message>
+    <message>
+        <source>圆锥</source>
+        <translation>Cone</translation>
+    </message>
+    <message>
+        <source>球面</source>
+        <translation>Sphere</translation>
+    </message>
+    <message>
+        <source>环面</source>
+        <translation>Torus</translation>
+    </message>
+    <message>
+        <source>自由曲面</source>
+        <translation>Freeform surface</translation>
+    </message>
+    <message>
+        <source>切分面 %1 · %2 · 面片 %3 · 实体面 %4 · 共享面 %5</source>
+        <translation>Cutting face %1 · %2 · Patch %3 · Solid faces %4 · Shared faces %5</translation>
+    </message>
+    <message>
+        <source>穿墙数 %1 · 法向票 %2（%3/%4 个采样）· 内部证据 %5</source>
+        <translation>Wall crossings %1 · Normal vote %2 (%3/%4 samples) · Inside evidence %5</translation>
+    </message>
+    <message>
+        <source>共享面 %1 · 相邻 Cell %2 · %3 mm² · 支撑率 %4 · 来源切分面 %5</source>
+        <translation>Shared face %1 · Adjacent cell %2 · %3 mm² · Support %4 · Source cutting faces %5</translation>
+    </message>
+    <message>
+        <source>表面覆盖率 %1% · 有支撑 %2 mm² · 无支撑 %3 mm² · 未测量 %4 mm²</source>
+        <translation>Surface coverage %1% · Supported %2 mm² · Unsupported %3 mm² · Unmeasured %4 mm²</translation>
+    </message>
+    <message>
+        <source>实体面 %1 · %2 mm² · 观测支撑 %3</source>
+        <translation>Solid face %1 · %2 mm² · Observation support %3</translation>
+    </message>
+    <message>
+        <source>OCCT 告警 · %1
+%2</source>
+        <translation>OCCT warning · %1
+%2</translation>
+    </message>
+    <message>
+        <source>局部重切 %1 · %2 mm</source>
+        <translation>Local repartition %1 · %2 mm</translation>
+    </message>
+    <message>
+        <source> · 薄 Cell</source>
+        <translation> · Thin cell</translation>
+    </message>
+    <message>
+        <source>布尔容差上限 %1 mm · 限制面片 %2、%3</source>
+        <translation>Boolean tolerance limit %1 mm · Limiting patches %2 and %3</translation>
+    </message>
+    <message>
+        <source>来自尝试 %1 · 合并切分面 %2、%3</source>
+        <translation>Based on attempt %1 · Merged cutting faces %2 and %3</translation>
+    </message>
+    <message>
+        <source>内切校正 · 切分面 %1 以切分面 %2 为参考 · 半径增加 %3 mm</source>
+        <translation>Internal tangency · Cutting face %1 aligned to face %2 · Radius increased by %3 mm</translation>
+    </message>
+    <message>
+        <source>合并来源面片 %1</source>
+        <translation>Merged source patch %1</translation>
+    </message>
+    <message>
+        <source>证据不足</source>
+        <translation>Insufficient evidence</translation>
+    </message>
+    <message>
+        <source>两侧有独立支撑</source>
+        <translation>Independent support on both sides</translation>
+    </message>
+    <message>
+        <source>疑似重复拟合平面</source>
+        <translation>Possibly duplicated planes</translation>
+    </message>
+    <message>
+        <source>薄 Cell · 特征厚度 %1 mm · 阈值 %2 mm · %3</source>
+        <translation>Thin cell · Characteristic thickness %1 mm · Threshold %2 mm · %3</translation>
+    </message>
+    <message>
+        <source>切分面 %1、%2 · 间隔 %3 mm · 合计拟合残差 %4 mm</source>
+        <translation>Cutting faces %1 and %2 · Gap %3 mm · Combined fit residual %4 mm</translation>
+    </message>
+    <message>
+        <source>共享观测 %1% · 两侧独占观测 %2%、%3%</source>
+        <translation>Shared observations %1% · Exclusive observations %2% and %3%</translation>
+    </message>
+    <message>
+        <source>薄 Cell %1 个</source>
+        <translation>Thin cells %1</translation>
+    </message>
+</context>
+<context>
+    <name>MainWindow</name>
+    <message>
+        <source>测试与验证</source>
+        <translation>Tests and Validation</translation>
+    </message>
+    <message>
+        <source>从 STEP 模型采样点云</source>
+        <translation>Sample Point Clouds from STEP Models</translation>
+    </message>
+    <message>
+        <source>在属性面板中按外部参数定义触发采样脚本，生成本地点云数据集。</source>
+        <translation>Trigger the sampling script from the properties panel with externally defined parameters.</translation>
+    </message>
+    <message>
+        <source>生成边界拟合数据集</source>
+        <translation>Build Boundary Fitting Dataset</translation>
+    </message>
+    <message>
+        <source>从闭合面域采样点云并替换上一批边界拟合测试数据。</source>
+        <translation>Sample point clouds inside closed regions and replace the previous boundary fitting dataset.</translation>
+    </message>
+</context>
+<context>
+    <name>PropertyPanel</name>
+    <message>
+        <source>STEP 采样</source>
+        <translation>STEP Sampling</translation>
+    </message>
+    <message>
+        <source>边界拟合数据</source>
+        <translation>Boundary Fitting Data</translation>
+    </message>
+</context>
+<context>
+    <name>ExternalTriggerPanel</name>
+    <message>
+        <source>外部触发脚本（.exe / .py / .ps1 / .bat / .cmd）</source>
+        <translation>External trigger script (.exe / .py / .ps1 / .bat / .cmd)</translation>
+    </message>
+    <message>
+        <source>浏览…</source>
+        <translation>Browse…</translation>
+    </message>
+    <message>
+        <source>包含参数定义 JSON 的目录</source>
+        <translation>Directory containing the parameter JSON definitions</translation>
+    </message>
+    <message>
+        <source>重新加载</source>
+        <translation>Reload</translation>
+    </message>
+    <message>
+        <source>外部触发</source>
+        <translation>External Trigger</translation>
+    </message>
+    <message>
+        <source>触发脚本</source>
+        <translation>Trigger Script</translation>
+    </message>
+    <message>
+        <source>参数目录</source>
+        <translation>Parameter Directory</translation>
+    </message>
+    <message>
+        <source>请选择参数目录；面板会按其中的 JSON 定义自动生成参数。</source>
+        <translation>Choose a parameter directory; the panel builds its fields from the JSON definitions it contains.</translation>
+    </message>
+    <message>
+        <source>参数</source>
+        <translation>Parameters</translation>
+    </message>
+    <message>
+        <source>运行</source>
+        <translation>Run</translation>
+    </message>
+    <message>
+        <source>停止</source>
+        <translation>Stop</translation>
+    </message>
+    <message>
+        <source>就绪。选择触发脚本和参数目录后运行。</source>
+        <translation>Ready. Choose a trigger script and parameter directory, then run.</translation>
+    </message>
+    <message>
+        <source>可执行或脚本 (*.exe *.py *.ps1 *.bat *.cmd);;所有文件 (*)</source>
+        <translation>Executables and scripts (*.exe *.py *.ps1 *.bat *.cmd);;All Files (*)</translation>
+    </message>
+    <message>
+        <source>选择触发脚本</source>
+        <translation>Choose Trigger Script</translation>
+    </message>
+    <message>
+        <source>选择参数目录</source>
+        <translation>Choose Parameter Directory</translation>
+    </message>
+    <message>
+        <source>参数目录不存在：%1</source>
+        <translation>The parameter directory does not exist: %1</translation>
+    </message>
+    <message>
+        <source>参数目录不存在。</source>
+        <translation>The parameter directory does not exist.</translation>
+    </message>
+    <message>
+        <source>%1：无法读取。</source>
+        <translation>%1: cannot be read.</translation>
+    </message>
+    <message>
+        <source>%1：缺少 parameters 数组。</source>
+        <translation>%1: missing a parameters array.</translation>
+    </message>
+    <message>
+        <source>%1：不是 JSON 对象或数组。</source>
+        <translation>%1: not a JSON object or array.</translation>
+    </message>
+    <message>
+        <source>%1：参数项不是对象。</source>
+        <translation>%1: a parameter entry is not an object.</translation>
+    </message>
+    <message>
+        <source>%1：参数缺少 key。</source>
+        <translation>%1: a parameter is missing its key.</translation>
+    </message>
+    <message>
+        <source>%1：参数 %2 重复。</source>
+        <translation>%1: parameter %2 is duplicated.</translation>
+    </message>
+    <message>
+        <source>%1：枚举参数 %2 没有 options。</source>
+        <translation>%1: enum parameter %2 has no options.</translation>
+    </message>
+    <message>
+        <source>参数目录中没有可用的参数定义。</source>
+        <translation>The parameter directory contains no usable definitions.</translation>
+    </message>
+    <message>
+        <source>没有可用的参数定义。</source>
+        <translation>No usable parameter definitions.</translation>
+    </message>
+    <message>
+        <source>已加载 %1 个参数。</source>
+        <translation>Loaded %1 parameters.</translation>
+    </message>
+    <message>
+        <source>已加载 %1 个参数，部分定义被跳过：%2</source>
+        <translation>Loaded %1 parameters; some definitions were skipped: %2</translation>
+    </message>
+    <message>
+        <source>所有文件 (*)</source>
+        <translation>All Files (*)</translation>
+    </message>
+    <message>
+        <source>选择目录</source>
+        <translation>Choose Directory</translation>
+    </message>
+    <message>
+        <source>选择文件</source>
+        <translation>Choose File</translation>
+    </message>
+    <message>
+        <source>触发脚本不存在：%1</source>
+        <translation>The trigger script does not exist: %1</translation>
+    </message>
+    <message>
+        <source>找不到 Python 解释器，无法运行触发脚本。</source>
+        <translation>No Python interpreter was found; the trigger script cannot run.</translation>
+    </message>
+    <message>
+        <source>找不到 PowerShell，无法运行触发脚本。</source>
+        <translation>PowerShell was not found; the trigger script cannot run.</translation>
+    </message>
+    <message>
+        <source>找不到命令解释器，无法运行触发脚本。</source>
+        <translation>No command interpreter was found; the trigger script cannot run.</translation>
+    </message>
+    <message>
+        <source>&gt; %1</source>
+        <translation>&gt; %1</translation>
+    </message>
+    <message>
+        <source>正在运行…</source>
+        <translation>Running…</translation>
+    </message>
+    <message>
+        <source>已停止。</source>
+        <translation>Stopped.</translation>
+    </message>
+    <message>
+        <source>运行结束（退出码 %1）。</source>
+        <translation>Finished (exit code %1).</translation>
+    </message>
+    <message>
+        <source>运行失败（退出码 %1）。</source>
+        <translation>Failed (exit code %1).</translation>
+    </message>
+    <message>
+        <source>无法启动外部进程：%1</source>
+        <translation>Cannot start the external process: %1</translation>
+    </message>
+    <message>
+        <source>无法启动外部进程。</source>
+        <translation>Cannot start the external process.</translation>
+    </message>
+    <message>
+        <source>使用配置文件中的触发脚本和参数目录。</source>
+        <translation>Using the trigger script and parameter directory from the configuration file.</translation>
+    </message>
+    <message>
+        <source>配置的触发脚本或参数目录不存在，请手动指定。</source>
+        <translation>The configured trigger script or parameter directory does not exist; specify them manually.</translation>
     </message>
 </context>
 </TS>

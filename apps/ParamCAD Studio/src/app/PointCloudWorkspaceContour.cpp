@@ -75,11 +75,14 @@ void PointCloudWorkspaceController::inspectCloudBoundary(int regionId)
     const auto& unit = m_document->sourceUnit();
     m_contourUnitScale = unit == "mm" ? std::optional<double>(1.)
         : unit == "m" ? std::optional<double>(1000.) : std::nullopt;
+    m_contourRegionId = regionId;
+    m_contourSurfaceRevision = m_document->selection().surfaceRevision();
     m_contourInput = input;
     m_ui.relationsPanel->showBoundaryInspection(region->name, counts->points, counts->triangles,
                                                 counts->outerRings, counts->innerRings);
     m_ui.relationsPanel->configureContourFit(input->spacing*m_contourUnitScale.value_or(1.),
                                              m_contourUnitScale.has_value());
+    m_ui.relationsPanel->setContourConfirmed(m_confirmedContours.count(regionId) != 0);
     if (m_contourFitThread) m_ui.relationsPanel->setContourFitState(true, false);
 }
 
@@ -94,6 +97,7 @@ void PointCloudWorkspaceController::invalidateContourPreview()
 
 void PointCloudWorkspaceController::closeContourInspection()
 {
+    m_contourRegionId = 0;
     m_contourInput.reset();
     invalidateContourPreview();
     m_ui.relationsPanel->clearBoundaryInspection();
@@ -154,7 +158,7 @@ void PointCloudWorkspaceController::startContourFit(double tolerance, int maximu
     thread->setParent(this);
     connect(thread, &QThread::finished, this, [this, input, scale, revision, result, engineering] {
         m_contourFitThread = nullptr;
-        if (revision != m_contourFitRevision) {
+        if (revision != m_contourFitRevision || m_contourSurfaceRevision != m_document->selection().surfaceRevision()) {
             if (m_contourInput) m_ui.relationsPanel->setContourFitState(false, false);
             return;
         }
@@ -205,4 +209,32 @@ void PointCloudWorkspaceController::createContourSketch()
     emit logInfo(message);
     emit statusMessage(message, 5000);
     emit contourSketchCreated(firstId);
+}
+
+void PointCloudWorkspaceController::confirmContourForBrep(bool confirmed)
+{
+    const auto& selection = m_document->selection();
+    if (!m_contourRegionId || m_contourSurfaceRevision != selection.surfaceRevision()) {
+        m_ui.relationsPanel->setContourConfirmed(false);
+        return;
+    }
+    if (confirmed) {
+        const auto* region = selection.region(m_contourRegionId);
+        const auto members = selection.regionPoints(m_contourRegionId);
+        if (!region || region->fitStale || !m_contourPreview || members.size() < 3) {
+            m_ui.relationsPanel->setContourConfirmed(false);
+            return;
+        }
+        reconstruction::BrepPlanarBoundary boundary;
+        boundary.regions = m_contourPreview->sketches;
+        boundary.supportPointIds.reserve(members.size());
+        for (const auto id : members)
+            boundary.supportPointIds.push_back(static_cast<reconstruction::PointId>(id) + 1);
+        m_confirmedContourRevision = selection.surfaceRevision();
+        m_confirmedContours.insert_or_assign(m_contourRegionId, ConfirmedContour{region->parameters, std::move(boundary)});
+    } else {
+        m_confirmedContours.erase(m_contourRegionId);
+    }
+    m_ui.relationsPanel->setContourConfirmed(confirmed);
+    emit statusMessage(workspaceTr("已确认 %1 个面片的重建轮廓。").arg(m_confirmedContours.size()), 5000);
 }

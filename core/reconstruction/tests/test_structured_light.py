@@ -291,6 +291,18 @@ class PipelineTests(unittest.TestCase):
             with self.assertRaisesRegex(StructuredLightError, "empty"):
                 reconstruct(root / "采集 数据", root / "run")
 
+            raw = root / "raw"
+            raw_state = reconstruct(root / "采集 数据", raw)
+            quality = json.loads((raw / "quality.json").read_text())
+            self.assertEqual(raw_state["options"]["voxel_size_mm"], 0)
+            self.assertEqual(raw_state["point_count"], quality["input_points"])
+            self.assertGreater(raw_state["point_count"], state["point_count"])
+            np.testing.assert_array_equal(np.load(raw / "observation_counts.npy"),
+                                          np.ones(raw_state["point_count"], dtype=np.int64))
+            station_rows = b"".join((raw / f"stations/{station}/cloud.ply").read_bytes()
+                                    .split(b"end_header\n", 1)[1] for station in ("s0", "s1"))
+            self.assertEqual((raw / "cloud.ply").read_bytes().split(b"end_header\n", 1)[1], station_rows)
+
     def test_gray_only_has_expected_projector_quantization_error(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

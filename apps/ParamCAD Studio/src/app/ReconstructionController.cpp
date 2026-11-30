@@ -385,7 +385,7 @@ void ReconstructionController::handleStdoutLine(const QString& line)
             if(type=="progress") {
                 const QString stage=message["stage"].toString();
                 const QStringList stages{"validate","decode","triangulate","fuse","export"};
-                const QStringList labels{tr("校验采集数据"),tr("解码投影图案"),tr("三角化点云"),tr("融合扫描站"),tr("导出点云")};
+                const QStringList labels{tr("校验采集数据"),tr("解码投影图案"),tr("三角化点云"),tr("汇集扫描站点云"),tr("导出点云")};
                 const int index=stages.indexOf(stage);
                 if(index>=0)emit progressChanged(index+1,5,QString("%1 · %2/%3")
                     .arg(labels[index]).arg(message["completed"].toInt()).arg(message["total"].toInt()));

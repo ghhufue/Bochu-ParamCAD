@@ -1,5 +1,8 @@
 #include "ClosureInternal.h"
 
+#include "reconstruction/surface/SurfaceFootprint.h"
+#include <contour_fitting/ContourParameterization.h>
+
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepPrimAPI_MakeCone.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
@@ -79,6 +82,71 @@ TopoDS_Face planeFace(const PlaneEvidence& plane, const SurfacePatch& patch,
     }
     BRepBuilderAPI_MakeFace make(gp_Pln(gp_Ax3(point(o), direction(n), direction(x))), b.u0, b.u1, b.v0, b.v1);
     return make.IsDone() ? make.Face() : TopoDS_Face{};
+}
+
+bool contains(const contour_fitting::FittedRing& ring, contour_fitting::Point2D p) {
+    if (ring.circle) {
+        const auto& c = *ring.circle;
+        return std::hypot(p.x - c.center.x, p.y - c.center.y) <= c.radius;
+    }
+    bool inside = false;
+    const auto& points = ring.polyline;
+    if (points.empty()) return false;
+    for (std::size_t i = 0, j = points.size() - 1; i < points.size(); j = i++) {
+        const auto a = points[j], b = points[i];
+        if ((a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) * (b.x - a.x) / (b.y - a.y))
+            inside = !inside;
+    }
+    return inside;
+}
+
+std::shared_ptr<const ContourMembership> fitPlaneContour(const PlaneEvidence& evidence, const SurfacePatch& patch,
+    const PointIndex& samples, const SurfaceMeshingSettings& settings, double tolerance,
+    const std::function<bool()>& cancelled) {
+    const auto origin = samples.at(patch.supportPointIds.front())->position;
+    const auto [x, y] = frame(evidence.plane.normal);
+    const auto project = [origin, x, y](Vec3 point) -> contour_fitting::Point2D {
+        const auto p = subtract(point, origin);
+        return {dot(p, x), dot(p, y)};
+    };
+    std::vector<PlanarSurfaceSample> projected;
+    projected.reserve(patch.supportPointIds.size());
+    for (const auto id : patch.supportPointIds) {
+        const auto p = project(samples.at(id)->position);
+        projected.push_back({{p.x, p.y}, id});
+    }
+    const auto footprint = buildPlanarSurfaceFootprint(projected, settings);
+    if (footprint.triangles.empty() || (cancelled && cancelled())) return {};
+    std::vector<contour_fitting::Point2D> vertices;
+    vertices.reserve(footprint.positions.size());
+    for (const auto& p : footprint.positions) vertices.push_back({p[0], p[1]});
+    std::vector<std::array<std::size_t, 3>> triangles;
+    triangles.reserve(footprint.triangles.size());
+    for (const auto& t : footprint.triangles)
+        triangles.push_back({std::size_t(t[0]), std::size_t(t[1]), std::size_t(t[2])});
+    const auto ring = [&vertices](const contour_fitting::IndexRing& indices) {
+        contour_fitting::Ring points;
+        points.reserve(indices.size());
+        for (const auto index : indices) points.push_back(vertices[index]);
+        return points;
+    };
+    std::vector<contour_fitting::Contour> contours;
+    for (const auto& indices : contour_fitting::extractTriangleContours(vertices, triangles)) {
+        auto& contour = contours.emplace_back(contour_fitting::Contour{ring(indices.outer), {}});
+        for (const auto& hole : indices.holes) contour.holes.push_back(ring(hole));
+    }
+    if (contours.empty()) return {};
+    // Use the same constrained line/circle fit as contour inspection. The fit
+    // must preserve all outer rings and holes before it can weigh wall support.
+    auto fit = contour_fitting::parameterizeContours(contours, {tolerance, 256, true}, cancelled);
+    if (fit.failure != contour_fitting::FitFailure::None || fit.contours.empty()) return {};
+    return std::make_shared<const ContourMembership>([project, contours = std::move(fit.contours)](Vec3 point) {
+        const auto p = project(point);
+        return std::any_of(contours.begin(), contours.end(), [&](const auto& contour) {
+            return contains(contour.outer, p) && std::none_of(contour.holes.begin(), contour.holes.end(),
+                [p](const auto& hole) { return contains(hole, p); });
+        });
+    });
 }
 
 double supportAngle(Vec3 origin, Vec3 axis, const std::vector<PointId>& ids, const PointIndex& samples) {
@@ -333,7 +401,9 @@ CuttingGeometry makeCuttingGeometry(const PointStore& points, const SurfaceAnaly
                 shape = BRepPrimAPI_MakeTorus(gp_Ax2(point(torus->torus.center), direction(torus->torus.axisDirection)),
                     torus->torus.majorRadius, torus->torus.minorRadius).Shape();
             for (TopExp_Explorer face(shape, TopAbs_FACE); face.More(); face.Next())
-                output.faces.push_back(TopoDS::Face(face.Current()));
+                output.faces.push_back({TopoDS::Face(face.Current()),
+                    std::holds_alternative<SphereEvidence>(surface) ? BrepCuttingFace::Kind::Sphere :
+                        BrepCuttingFace::Kind::Torus, patch.id});
             continue;
         } else continue;
         std::size_t signedCount = 0;
@@ -387,14 +457,19 @@ CuttingGeometry makeCuttingGeometry(const PointStore& points, const SurfaceAnaly
             }
         }
         const auto face = revolutionFace(wall, x, spacing, tolerance);
-        if (!face.IsNull()) output.faces.push_back(face);
+        if (!face.IsNull()) output.faces.push_back({face,
+            wall.angle > 0 ? BrepCuttingFace::Kind::Cone : BrepCuttingFace::Kind::Cylinder, wall.patch->id});
     }
     for (const auto* patch : planes) {
+        if (cancelled && cancelled()) return {};
         if (delayedCaps.count(patch->id)) continue;
         const auto& evidence = std::get<PlaneEvidence>(analysis.surfaces[patch->surfaceId - 1]);
         const auto face = planeFace(evidence, *patch, adjacent[patch->id], samples,
                                     options.planeMarginFraction, spacing, tolerance);
-        if (!face.IsNull()) output.faces.push_back(face);
+        if (face.IsNull()) continue;
+        auto contour = fitPlaneContour(evidence, *patch, samples, analysis.options.supportMeshing,
+            std::min(tolerance, .5 * spacing), cancelled);
+        output.faces.push_back({face, BrepCuttingFace::Kind::Plane, patch->id, {}, std::move(contour)});
     }
     auto freeform = fitFreeformFaces(points, analysis, samples, tree, spacing, tolerance,
                                     options.freeformExtendFraction, result.diagnostics, cancelled);
@@ -402,7 +477,8 @@ CuttingGeometry makeCuttingGeometry(const PointStore& points, const SurfaceAnaly
     result.diagnostics.push_back("Cutting geometry: " + std::to_string(planes.size() - delayedCaps.size()) +
         " planar patches, " + std::to_string(walls.size() - output.holeTools.size()) +
         " cylinder or cone patches, " + std::to_string(output.holeTools.size()) + " deferred hole tools");
-    output.faces.insert(output.faces.end(), freeform.begin(), freeform.end());
+    for (auto& face : freeform)
+        output.faces.push_back({std::move(face), BrepCuttingFace::Kind::Freeform, std::nullopt});
     return output;
 }
 

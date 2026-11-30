@@ -6,6 +6,7 @@
 #include "ui/panels/ReconstructPanel.h"
 #include "ui/panels/RenderPanel.h"
 #include "ui/panels/SketchEntityPanel.h"
+#include "ui/panels/ExternalTriggerPanel.h"
 #include "ui/panels/PointCloudPanel.h"
 #include "ui/panels/FeatureDetailsPanel.h"
 
@@ -56,6 +57,7 @@ PropertyPanel::PropertyPanel(QWidget* parent)
     , m_capturePanel(new CapturePanel(this))
     , m_reconstructPanel(new ReconstructPanel(this))
     , m_sketchEntityPanel(new SketchEntityPanel(this))
+    , m_externalTriggerPanel(new ExternalTriggerPanel(this))
     , m_pointCloudPanel(new PointCloudPanel(this))
     , m_featureDetailsPanel(new FeatureDetailsPanel(this))
 {
@@ -68,6 +70,7 @@ PropertyPanel::PropertyPanel(QWidget* parent)
     // hidden too; otherwise they float over the tab bar from start-up.
     m_capturePanel->hide();
     m_reconstructPanel->hide();
+    m_externalTriggerPanel->hide();
 
     m_objectTab = createObjectTab();
     // Like the sketch editor below, the Object page is built detached from the tab
@@ -94,7 +97,31 @@ CameraPanel* PropertyPanel::cameraPanel() const
 
 PointCloudPanel* PropertyPanel::pointCloudPanel() const { return m_pointCloudPanel; }
 PointCloudRelationsPanel* PropertyPanel::pointCloudRelationsPanel() const { return m_pointCloudPanel->relationsPanel(); }
+ExternalTriggerPanel* PropertyPanel::externalTriggerPanel() const { return m_externalTriggerPanel; }
 void PropertyPanel::showPointCloudProperties() { m_tabs->setCurrentWidget(m_pointCloudPanel); }
+void PropertyPanel::showExternalTrigger()
+{
+    // Configuration edits should apply without restarting the client.
+    m_externalTriggerPanel->reloadConfiguration();
+    if (m_tabs->indexOf(m_externalTriggerPanel) < 0)
+        m_tabs->addTab(m_externalTriggerPanel, tr("STEP 采样"));
+    m_tabs->setCurrentWidget(m_externalTriggerPanel);
+}
+
+void PropertyPanel::showBoundaryFittingDatasetTrigger()
+{
+    if (!m_boundaryFittingDatasetPanel) {
+        m_boundaryFittingDatasetPanel = new ExternalTriggerPanel(
+            this, QStringLiteral("buildBoundaryFittingDataset"),
+            QStringLiteral("validation/boundaryFittingDataset"));
+        m_boundaryFittingDatasetPanel->setObjectName(QStringLiteral("boundaryFittingDatasetTriggerPanel"));
+        m_tabs->addTab(m_boundaryFittingDatasetPanel, tr("边界拟合数据"));
+    } else {
+        m_boundaryFittingDatasetPanel->reloadConfiguration();
+    }
+    m_tabs->setCurrentWidget(m_boundaryFittingDatasetPanel);
+}
+
 FeatureDetailsPanel* PropertyPanel::featureDetailsPanel() const { return m_featureDetailsPanel; }
 void PropertyPanel::showFeatureDetails() { m_tabs->setCurrentWidget(m_featureDetailsPanel); }
 

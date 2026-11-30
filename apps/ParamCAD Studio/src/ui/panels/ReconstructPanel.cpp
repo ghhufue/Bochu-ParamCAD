@@ -128,13 +128,13 @@ ReconstructPanel::ReconstructPanel(QWidget* parent)
     m_downsampleSpacing->addItem(tr("原始点云（不降采样）"), 0.0);
     m_downsampleSpacing->addItem(QStringLiteral("10"), 10.0);
     m_downsampleSpacing->setCurrentIndex(1);
-    downsampleForm->addRow(tr("融合间距（mm）"), m_downsampleSpacing);
+    downsampleForm->addRow(tr("降采样间距（mm）"), m_downsampleSpacing);
     m_downsampleRun = new QPushButton(tr("运行降采样"), downsample);
     m_downsampleRun->setObjectName("downsampleRunButton");
     m_downsampleRun->setEnabled(false);
     downsampleForm->addRow(m_downsampleRun);
     m_downsampleStatus = new QLabel(
-        tr("结果按间距缓存在原文件旁的 downsampled 目录；已有尺度可直接选择载入。"), downsample);
+        tr("降采样结果按间距缓存在原文件旁的 downsampled 目录。"), downsample);
     m_downsampleStatus->setObjectName("downsampleStatus");
     m_downsampleStatus->setWordWrap(true);
     downsampleForm->addRow(m_downsampleStatus);
@@ -164,11 +164,6 @@ ReconstructPanel::ReconstructPanel(QWidget* parent)
     connect(m_cancelButton, &QPushButton::clicked, this, &ReconstructPanel::cancelRequested);
     connect(m_downsampleRun, &QPushButton::clicked, this, [this] {
         emit downsampleRequested(downsampleSpacing());
-    });
-    connect(m_downsampleSpacing, &QComboBox::activated, this, [this](int index) {
-        bool valid = false;
-        const double value = m_downsampleSpacing->itemData(index).toDouble(&valid);
-        if (valid) emit downsampleRequested(value);
     });
     connect(m_engine,&QComboBox::currentIndexChanged,this,&ReconstructPanel::updateBackendControls);
     connect(m_imageDirectory,&QLineEdit::textChanged,this,&ReconstructPanel::updateBackendControls);
@@ -204,8 +199,6 @@ void ReconstructPanel::setRequest(const ReconstructRequest& request)
     m_useCameraInfo->setChecked(request.useCameraInfo);m_dense->setChecked(request.dense);
     m_matcher->setCurrentIndex(request.matcher=="sequential"?1:0);
     m_minContrast->setValue(request.minContrast);
-    const QSignalBlocker blocker(m_downsampleSpacing);
-    m_downsampleSpacing->setCurrentText(QString::number(request.voxelSizeMm,'g',12));
     updateBackendControls();
 }
 
@@ -320,7 +313,7 @@ void ReconstructPanel::startReconstruction()
     request.imageDirectory = imageDirectory();
     request.outputRoot = outputRoot();
     request.engine=m_engine->currentData().toString();
-    request.voxelSizeMm=0.2;request.minContrast=m_minContrast->value();
+    request.minContrast = m_minContrast->value();
     request.useCameraInfo = m_useCameraInfo->isChecked();
     request.dense = m_dense->isChecked();
     request.matcher = m_matcher->currentIndex() == 1 ? QStringLiteral("sequential")

@@ -193,7 +193,7 @@ void reconstructOfflineCad(const QStringList& args, QJsonObject& report, bool de
     report["detected_surface_patches"]=double(result->analysis.patches.size());
     report["unresolved_component_points"]=double(result->candidate.unresolvedPointIds.size());
     if (result->closedBrep) {
-        report["brep_quality"] = closedBrepReport(*result->closedBrep);
+        report["brep_quality"] = closedBrepReport(*result->closedBrep, true);
         report["distance_tolerance_mm"] = result->analysis.options.detection.plane.distanceThreshold;
     }
     if (result->assembly) {

@@ -236,6 +236,35 @@ void curvedSurfaces()
     }
 }
 
+void disconnectedCylinderMesh()
+{
+    PlyCloud cloud;
+    std::vector<vtkIdType> members;
+    for (int band = 0; band < 2; ++band) {
+        for (int i = -32; i <= 32; ++i) {
+            const double angle = .025 * i;
+            for (int j = 0; j < 20; ++j) {
+                members.push_back(vtkIdType(cloud.positions.size()));
+                cloud.positions.push_back({float(100 * std::cos(angle)), float(100 * std::sin(angle)),
+                    float(200 * band + 2 * j)});
+            }
+        }
+    }
+    PointCloudRegion region;
+    region.geometry = "cylinder";
+    region.parameters = {{"center", QJsonArray{0,0,0}}, {"axis", QJsonArray{0,0,1}}, {"radius", 100}};
+    const auto mesh = meshPointCloudSurface(region, cloud, members);
+    require(mesh.coveredPointIds.size() > .95 * members.size(), "both sampled cylinder bands render");
+    for (const auto& triangle : mesh.triangles) {
+        for (int i = 0; i < 3; ++i) {
+            const auto& a = mesh.positions[triangle[i]];
+            const auto& b = mesh.positions[triangle[(i + 1) % 3]];
+            require(std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < 14,
+                "the cylindrical mesh never bridges an empty axial gap or an empty angular sector");
+        }
+    }
+}
+
 double meshArea(const PointCloudSurfaceMesh& mesh)
 {
     double result=0;
@@ -774,7 +803,7 @@ int main(int argc,char** argv) {
         if(argc==4 && QString::fromLocal8Bit(argv[1])=="--trace-surface") {
             traceSurface(QString::fromLocal8Bit(argv[2]),QString::fromLocal8Bit(argv[3]));return 0;
         }
-        unsupportedPlaneSamples();surfaceDisplay();vertexTouchingBoundaries();finalSurfaceMinimum();wideConeSupport();curvedSurfaces();validatedSphereDisplay();irregularSampling();fragmentedPlanes(false);fragmentedPlanes(true);validatedAdjacentPlanesShareDisplayFamily();adjacentPlaneFamilyDoesNotSpanLayers();narrowAndUnevenPlanes();finitePlaneBoundaries();distantCoplanarIslands();relativeDensitySurfaces();boundaryAndInteriorSupport();
+        unsupportedPlaneSamples();surfaceDisplay();vertexTouchingBoundaries();finalSurfaceMinimum();wideConeSupport();curvedSurfaces();disconnectedCylinderMesh();validatedSphereDisplay();irregularSampling();fragmentedPlanes(false);fragmentedPlanes(true);validatedAdjacentPlanesShareDisplayFamily();adjacentPlaneFamilyDoesNotSpanLayers();narrowAndUnevenPlanes();finitePlaneBoundaries();distantCoplanarIslands();relativeDensitySurfaces();boundaryAndInteriorSupport();
         PlyCloud cloud;cloud.positions={{0,0,0},{1,0,0},{2,0,0}};
         cloud.colors={{12,34,56},{78,90,12},{34,56,78}};
         PointCloudSelection selection;selection.setCloud(cloud);

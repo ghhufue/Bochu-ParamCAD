@@ -1,6 +1,9 @@
 #include "app/PlanarJunctionPanel.h"
 
+#include "app/FacePhotoDialog.h"
+#include "app/ProjectPaths.h"
 #include "core/PointCloudDocument.h"
+#include "io/PreparedPhotoEdges.h"
 #include "io/SurfaceEvidenceAdapter.h"
 #include "ui/viewport/VTKViewer.h"
 
@@ -8,6 +11,7 @@
 #include <QComboBox>
 #include <QDir>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -153,6 +157,8 @@ PlanarJunctionPanel::PlanarJunctionPanel(PointCloudDocument* document, VTKViewer
     m_fit->setObjectName(QStringLiteral("fitPlanarJunctionsButton"));
     m_inspectBoundary = new QPushButton(tr("查看平面边界"), this);
     m_inspectBoundary->setObjectName(QStringLiteral("inspectPlanarJunctionBoundaryButton"));
+    m_inspectPhotos = new QPushButton(tr("在照片中定位面片…"), this);
+    m_inspectPhotos->setObjectName(QStringLiteral("inspectFacePhotosButton"));
     auto* fitActions = new QHBoxLayout;
     fitActions->addWidget(m_fit);
     fitActions->addWidget(m_inspectBoundary);
@@ -175,6 +181,7 @@ PlanarJunctionPanel::PlanarJunctionPanel(PointCloudDocument* document, VTKViewer
     controls->addWidget(m_filter);
     controls->addWidget(m_planes, 2);
     controls->addLayout(fitActions);
+    controls->addWidget(m_inspectPhotos);
     controls->addLayout(viewActions);
     controls->addWidget(m_visibleFace);
     controls->addWidget(m_boundaries);
@@ -193,6 +200,7 @@ PlanarJunctionPanel::PlanarJunctionPanel(PointCloudDocument* document, VTKViewer
     connect(m_planes, &QListWidget::itemChanged, this, &PlanarJunctionPanel::updateFitAction);
     connect(m_planes, &QListWidget::currentItemChanged, this, &PlanarJunctionPanel::updateFitAction);
     connect(m_fit, &QPushButton::clicked, this, &PlanarJunctionPanel::fitSelected);
+    connect(m_inspectPhotos, &QPushButton::clicked, this, &PlanarJunctionPanel::inspectPhotos);
     connect(m_inspectBoundary, &QPushButton::clicked, this, [this] {
         if (const auto* item = m_planes->currentItem(); item && m_bundle.isEmpty())
             emit boundaryInspectionRequested(item->data(Qt::UserRole).toInt());
@@ -212,6 +220,15 @@ PlanarJunctionPanel::PlanarJunctionPanel(PointCloudDocument* document, VTKViewer
         if (m_bundle.isEmpty() && m_surfaceRevision != m_document->selection().surfaceRevision())
             useDocument();
     });
+    connect(m_document, &PointCloudDocument::cloudChanged, this, [this] {
+        ++m_photoGeneration;
+        if (m_photoWorker) m_photoWorker->requestInterruption();
+        if (m_worker) m_worker->requestInterruption();
+        m_preparedPhotos.reset();
+        m_photoStatus.clear();
+        if (m_photoDialog) m_photoDialog->close();
+        updatePhotoState();
+    });
 
     useDocument();
 }
@@ -221,6 +238,10 @@ PlanarJunctionPanel::~PlanarJunctionPanel()
     if (m_worker) {
         m_worker->requestInterruption();
         m_worker->wait();
+    }
+    if (m_photoWorker) {
+        m_photoWorker->requestInterruption();
+        m_photoWorker->wait();
     }
     delete m_viewer.data();
 }
@@ -304,6 +325,8 @@ void PlanarJunctionPanel::updateFitAction()
         checked += m_planes->item(i)->checkState() == Qt::Checked;
     m_fit->setEnabled(!m_worker && checked > 0);
     m_inspectBoundary->setEnabled(m_bundle.isEmpty() && m_planes->currentItem());
+    m_inspectPhotos->setEnabled(!m_worker && !m_photoWorker && m_bundle.isEmpty() && m_planes->currentItem());
+    updatePhotoState();
     m_openPreview->setEnabled(!m_surfaces.empty());
     m_fitCamera->setEnabled(!m_surfaces.empty());
 }
@@ -383,8 +406,218 @@ void PlanarJunctionPanel::fitSelected()
     m_worker->start();
 }
 
+void PlanarJunctionPanel::inspectPhotos()
+{
+    const auto* item = m_planes->currentItem();
+    if (m_worker || m_photoWorker || !item || !m_bundle.isEmpty()) return;
+    const int id = item->data(Qt::UserRole).toInt();
+    if (m_preparedPhotos) {
+        inspectPreparedPhotos(id);
+        return;
+    }
+    const auto revision = m_surfaceRevision;
+    const auto manifest = QFileDialog::getOpenFileName(this, tr("选择照片标定文件"),
+        m_photoManifest.isEmpty() ? QFileInfo(m_document->sourcePath()).absolutePath() : m_photoManifest,
+        tr("照片标定和采集清单 (*.json)"));
+    if (manifest.isEmpty() || revision != m_surfaceRevision || !m_bundle.isEmpty()) return;
+    inspectPhotoViews(id, manifest, {});
+}
+
+void PlanarJunctionPanel::updatePhotoState()
+{
+    const bool busy = m_photoWorker || m_worker;
+    emit photoStateChanged(busy, m_preparedPhotos && !busy, m_photoStatus);
+}
+
+void PlanarJunctionPanel::preparePhotos()
+{
+    if (m_photoWorker || m_worker || m_document->selection().regions().empty()) return;
+    const auto generation = m_photoGeneration;
+    const auto directory = QFileDialog::getExistingDirectory(this, tr("选择标定照片文件夹"),
+        m_photoDirectory.isEmpty() ? QFileInfo(m_document->sourcePath()).absolutePath() : m_photoDirectory);
+    if (directory.isEmpty() || generation != m_photoGeneration || m_photoWorker || m_worker) return;
+    m_photoDirectory = directory;
+
+    struct Result {
+        std::shared_ptr<const multiview::PreparedPhotoEdges> prepared;
+        QString error;
+    };
+    const auto result = std::make_shared<Result>();
+    const auto unit = m_document->sourceUnit();
+    const auto root = ProjectPaths::projectRoot();
+    QStringList pythonArguments;
+    const auto python = ProjectPaths::pythonInterpreter(pythonArguments);
+    m_photoWorker = QThread::create([directory, unit, python, pythonArguments, root, result] {
+        const auto cancelled = [] { return QThread::currentThread()->isInterruptionRequested(); };
+        try {
+            result->prepared = multiview::preparePhotoEdges(directory, unit, python, pythonArguments, root, cancelled);
+        } catch (const std::exception& failure) {
+            if (!cancelled()) result->error = QString::fromUtf8(failure.what());
+        }
+    });
+    m_photoWorker->setParent(this);
+    connect(m_photoWorker, &QThread::finished, this, [this, result, generation] {
+        std::exchange(m_photoWorker, nullptr)->deleteLater();
+        if (generation == m_photoGeneration) {
+            if (result->prepared) {
+                if (m_photoDialog) m_photoDialog->close();
+                m_preparedPhotos = result->prepared;
+                m_photoStatus = tr("已检测 %1 张照片。切到「集合」，右击面片查看轮廓。").arg(m_preparedPhotos->photos.size());
+            } else {
+                m_photoStatus = result->error;
+                if (m_preparedPhotos) m_photoStatus += tr("\n仍可查看上一次成功检测的照片。");
+            }
+        }
+        updateFitAction();
+    });
+    m_photoStatus = tr("正在检测照片轮廓…");
+    updateFitAction();
+    m_photoWorker->start();
+}
+
+void PlanarJunctionPanel::inspectPreparedPhotos(int id)
+{
+    if (m_preparedPhotos && !m_photoWorker && !m_worker) inspectPhotoViews(id, {}, m_preparedPhotos);
+}
+
+void PlanarJunctionPanel::inspectPhotoViews(int id, const QString& manifest,
+                                           std::shared_ptr<const multiview::PreparedPhotoEdges> prepared)
+{
+    const auto& selection = m_document->selection();
+    const auto revision = selection.surfaceRevision();
+    const auto generation = m_photoGeneration;
+    const auto* region = selection.region(id);
+    const auto evidence = region ? regionEvidence(*region) : std::nullopt;
+    const auto* plane = evidence ? std::get_if<reconstruction::PlaneEvidence>(&*evidence) : nullptr;
+    if (!region || region->fitStale || !evidence || (!prepared && !plane)) return;
+    const auto name = region->name;
+
+    AnalysisBundlePlane target;
+    target.surface.id = id;
+    if (plane) target.surface.plane = plane->plane;
+    target.surface.residual = region->residual;
+    if (const auto* mesh = m_documentViewer->pointCloudSurfaceMesh(id)) copyMesh(target.surface, *mesh);
+    const auto& positions = selection.sourceCloud().positions;
+    if (plane && target.surface.triangles.empty()) {
+        for (const auto row : selection.regionPoints(id)) {
+            const auto& p = positions[std::size_t(row)];
+            target.observations.push_back({p[0], p[1], p[2]});
+        }
+    }
+
+    multiview::VisibilityScene scene;
+    scene.normal = plane ? plane->plane.normal : modeling::Vec3{};
+    scene.residual = std::max(0., region->residual);
+    scene.sampleSpacing = region->supportValidation.value("reference_spacing").toDouble();
+    for (const auto& candidate : selection.regions()) {
+        if (candidate.id == id || candidate.fitStale) continue;
+        const auto* mesh = m_documentViewer->pointCloudSurfaceMesh(candidate.id);
+        if (!mesh || mesh->triangles.empty()) continue;
+        PlanarSurfaceInput copied;
+        copyMesh(copied, *mesh);
+        scene.otherSurfaces.push_back({std::move(copied.vertices), std::move(copied.triangles)});
+    }
+    scene.otherPoints.reserve(positions.size());
+    for (std::size_t row = 0; row < positions.size(); ++row) {
+        if (!selection.deleted()[row] && selection.memberships()[row] != id)
+            scene.otherPoints.push_back(positions[row]);
+    }
+
+    struct Result {
+        std::vector<multiview::FacePhotoView> views;
+        QString error;
+    };
+    const auto result = std::make_shared<Result>();
+    const auto unit = m_document->sourceUnit();
+    m_worker = QThread::create([manifest, unit, planar = plane != nullptr, prepared,
+                                target = std::move(target), scene = std::move(scene), result]() mutable {
+        const auto cancelled = [] { return QThread::currentThread()->isInterruptionRequested(); };
+        try {
+            std::vector<multiview::CalibratedPhoto> photos;
+            if (prepared) {
+                photos.reserve(prepared->photos.size());
+                for (const auto& item : prepared->photos) photos.push_back(item.photo);
+            } else {
+                photos = multiview::loadCalibratedPhotos(manifest, unit);
+            }
+            if (cancelled()) return;
+            if (planar) restoreMesh(target);
+            if (target.surface.triangles.empty()) {
+                result->error = tr("所选面片缺少受点云支持的有限网格。");
+                return;
+            }
+            if (planar) {
+                std::vector<PlanarSurfaceInput> input;
+                input.push_back(std::move(target.surface));
+                auto fitted = reconstruction::fitPlanarSurfaceJunctions(std::move(input), cancelled);
+                if (cancelled() || fitted.surfaces.empty()) return;
+                auto& face = fitted.surfaces.front();
+                scene.target = {std::move(face.vertices), std::move(face.triangles)};
+                for (auto& boundary : face.boundaries) scene.boundaries.push_back(std::move(boundary.vertices));
+            } else {
+                scene.target = {std::move(target.surface.vertices), std::move(target.surface.triangles)};
+            }
+            result->views = multiview::projectFaceToPhotos(scene, photos, cancelled);
+            if (!prepared || cancelled()) return;
+            using multiview::Visibility;
+            auto& views = result->views;
+            const auto absent = std::remove_if(views.begin(), views.end(), [](const auto& view) {
+                return !view.sampleCounts[std::size_t(Visibility::Visible)] &&
+                       std::none_of(view.edges.begin(), view.edges.end(), [](const auto& run) {
+                           return run.state == Visibility::Visible;
+                       });
+            });
+            views.erase(absent, views.end());
+            for (auto& view : views) {
+                if (cancelled()) return;
+                const auto item = std::find_if(prepared->photos.begin(), prepared->photos.end(), [&](const auto& photo) {
+                    return photo.photo.path == view.photo.path && photo.photo.id == view.photo.id;
+                });
+                if (item == prepared->photos.end()) throw std::runtime_error("Missing prepared image evidence");
+                multiview::matchDetectedPhotoEdges(view, multiview::loadPreparedPhotoEdges(*item), cancelled);
+            }
+        } catch (const std::exception& failure) {
+            if (!cancelled()) result->error = QString::fromUtf8(failure.what());
+        }
+    });
+    m_worker->setParent(this);
+    connect(m_worker, &QThread::finished, this, [this, result, revision, generation, manifest, name, ready = bool(prepared)] {
+        std::exchange(m_worker, nullptr)->deleteLater();
+        const bool sameCloud = generation == m_photoGeneration;
+        const bool sameSurfaces = revision == m_document->selection().surfaceRevision();
+        if (sameCloud && !sameSurfaces && ready && m_preparedPhotos)
+            m_photoStatus = tr("已检测 %1 张照片。切到「集合」，右击面片查看轮廓。").arg(m_preparedPhotos->photos.size());
+        updateFitAction();
+        if (!sameCloud || !sameSurfaces || (!ready && !m_bundle.isEmpty())) return;
+        if (!result->error.isEmpty()) {
+            m_status->setText(result->error);
+            if (ready) {
+                m_photoStatus = result->error;
+                updatePhotoState();
+            }
+            return;
+        }
+        if (ready) {
+            m_photoStatus = result->views.empty() ? tr("这组照片里未找到该面片的可见区域。")
+                : tr("该面片在 %1 张照片中可见。").arg(result->views.size());
+            updatePhotoState();
+        }
+        if (result->views.empty()) return;
+        if (m_photoDialog) m_photoDialog->close();
+        if (!manifest.isEmpty()) m_photoManifest = manifest;
+        m_status->setText(tr("已检查 %1 张标定照片。").arg(result->views.size()));
+        m_photoDialog = new FacePhotoDialog(name, std::move(result->views), this);
+        m_photoDialog->show();
+    });
+    if (prepared) m_photoStatus = tr("正在匹配面片与照片中的检测轮廓…");
+    updateFitAction();
+    m_status->setText(tr("正在计算面片在照片中的投影与遮挡…"));
+    m_worker->start();
+}
+
 void PlanarJunctionPanel::clearFit()
 {
+    if (m_photoDialog) m_photoDialog->close();
     if (m_viewer) {
         auto* scene = renderer(m_viewer);
         for (const auto& face : m_surfaces) {

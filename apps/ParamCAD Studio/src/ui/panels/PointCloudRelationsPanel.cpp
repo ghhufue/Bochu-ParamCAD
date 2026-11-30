@@ -22,6 +22,7 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSignalBlocker>
+#include <QSlider>
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QTabWidget>
@@ -106,6 +107,9 @@ PointCloudRelationsPanel::PointCloudRelationsPanel(QWidget* parent) : QWidget(pa
     m_inspectBoundary = makeAction(tr("查看平面边界"), "inspectCloudRegionBoundaryAction");
     connect(m_inspectBoundary, &QAction::triggered, this,
         [this] { emit boundaryInspectionRequested(selectedRegion()); });
+    m_inspectPhotos = makeAction(tr("在照片中查看轮廓"), "inspectCloudRegionPhotosAction");
+    connect(m_inspectPhotos, &QAction::triggered, this,
+        [this] { emit facePhotoInspectionRequested(selectedRegion()); });
     auto* displayMode = new QActionGroup(this);
     for (auto* action : {m_showSurface, m_showPoints}) { action->setCheckable(true); displayMode->addAction(action); }
     m_showSurface->setToolTip(tr("按集合的拟合曲面显示，隐藏被表面覆盖的点；其余点保留为点云，无需闭合实体。"));
@@ -122,7 +126,6 @@ PointCloudRelationsPanel::PointCloudRelationsPanel(QWidget* parent) : QWidget(pa
     m_editRelation = makeAction(tr("编辑关系…"), "editCloudRelationAction");
     m_removeRelation = makeAction(tr("删除关系（保留点和集合）"), "removeCloudRelationAction");
     m_undo = makeAction(tr("撤销点云编辑"), "undoCloudEditAction");
-    m_reconstructAction = makeAction(tr("生成参数化 CAD"), "rebuildCloudTemplatesAction");
 
     auto* collections = new QWidget(m_pages);
     auto* collectionLayout = new QVBoxLayout(collections);
@@ -213,6 +216,24 @@ PointCloudRelationsPanel::PointCloudRelationsPanel(QWidget* parent) : QWidget(pa
     auto* note = new QLabel(tr("平行集合按方向归组，垂直关系按两个方向汇总。展开可编辑或删除单条记录。"), relations);
     note->setWordWrap(true); relationLayout->addWidget(note);
     m_pages->addTab(relations, tr("关系"));
+
+    auto* photos = new QWidget(m_pages);
+    photos->setObjectName("cloudPhotosPage");
+    auto* photoLayout = new QVBoxLayout(photos);
+    photoLayout->setContentsMargins(4, 6, 4, 4);
+    m_detectPhotoEdges = new QPushButton(tr("检测照片轮廓…"), photos);
+    m_detectPhotoEdges->setObjectName("detectCloudPhotoEdgesButton");
+    m_detectPhotoEdges->setEnabled(false);
+    connect(m_detectPhotoEdges, &QPushButton::clicked, this, &PointCloudRelationsPanel::photoDetectionRequested);
+    photoLayout->addWidget(m_detectPhotoEdges);
+    m_photoStatus = new QLabel(photos);
+    m_photoStatus->setObjectName("cloudPhotoEvidenceStatus");
+    m_photoStatus->setTextFormat(Qt::PlainText);
+    m_photoStatus->setWordWrap(true);
+    m_photoStatus->hide();
+    photoLayout->addWidget(m_photoStatus);
+    photoLayout->addStretch();
+    m_pages->addTab(photos, tr("照片"));
 
     auto* settings = new QWidget;
     auto* form = new QFormLayout(settings);
@@ -343,6 +364,12 @@ PointCloudRelationsPanel::PointCloudRelationsPanel(QWidget* parent) : QWidget(pa
     fitButtons->addWidget(m_fitContour);
     fitButtons->addWidget(m_createContourSketch);
     contourLayout->addLayout(fitButtons);
+    m_confirmContour = new QPushButton(tr("用于闭合 B-Rep"), m_contourControls);
+    m_confirmContour->setObjectName("confirmCloudContourForBrep");
+    m_confirmContour->setCheckable(true);
+    m_confirmContour->setEnabled(false);
+    connect(m_confirmContour, &QPushButton::clicked, this, &PointCloudRelationsPanel::contourConfirmationChanged);
+    contourLayout->addWidget(m_confirmContour);
     m_contourStatus = new QLabel(m_contourControls);
     m_contourStatus->setObjectName("cloudContourStatus");
     m_contourStatus->setWordWrap(true);
@@ -385,17 +412,47 @@ PointCloudRelationsPanel::PointCloudRelationsPanel(QWidget* parent) : QWidget(pa
 
     m_status = new QLabel(this); m_status->setObjectName("pointCloudRelationStatus");
     m_status->setWordWrap(true); layout->addWidget(m_status);
-    m_cloudActions = new QWidget(this);
-    auto* footer = new QHBoxLayout(m_cloudActions);
-    footer->setContentsMargins(0, 0, 0, 0);
-    m_detect = new QPushButton(tr("识别曲面与关系"), this); m_detect->setObjectName("detectCloudSurfacesButton");
-    m_detect->setToolTip(tr("识别未归属点的曲面并更新关系，供检查和编辑。"));
-    m_reconstruct = new QToolButton(this); m_reconstruct->setObjectName("rebuildCloudTemplatesButton");
-    m_reconstruct->setDefaultAction(m_reconstructAction);
-    m_reconstruct->setPopupMode(QToolButton::MenuButtonPopup);
-    auto* reconstruction = new QMenu(m_reconstruct); reconstruction->addAction(m_refit);
-    m_reconstruct->setMenu(reconstruction);
-    auto* more = new QToolButton(this); more->setText(tr("更多"));
+
+    m_advancedToggle = new QToolButton(this);
+    m_advancedToggle->setObjectName("cloudAdvancedOptionsButton");
+    m_advancedToggle->setText(tr("高级选项"));
+    m_advancedToggle->setCheckable(true);
+    m_advancedToggle->setChecked(false);
+    m_advancedToggle->setArrowType(Qt::RightArrow);
+    m_advancedToggle->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_advancedScroll = new QScrollArea(this);
+    m_advancedScroll->setObjectName("cloudAdvancedOptionsScroll");
+    m_advancedScroll->setWidgetResizable(true);
+    m_advancedScroll->setFrameShape(QFrame::NoFrame);
+    m_advancedScroll->setMaximumHeight(220);
+    m_advancedScroll->hide();
+    auto* advancedContent = new QWidget;
+    auto* advancedForm = new QFormLayout(advancedContent);
+    advancedForm->setContentsMargins(4, 4, 4, 4);
+    advancedForm->setRowWrapPolicy(QFormLayout::WrapLongRows);
+    m_collectionSort = new QComboBox(advancedContent);
+    m_collectionSort->setObjectName("cloudCollectionSort");
+    m_collectionSort->addItem(tr("编号"), int(CollectionSort::Id));
+    m_collectionSort->addItem(tr("可信度（高 → 低）"), int(CollectionSort::Confidence));
+    m_collectionSort->addItem(tr("面积（大 → 小）"), int(CollectionSort::Area));
+    advancedForm->addRow(tr("集合排序"), m_collectionSort);
+    auto* cutoffRow = new QWidget(advancedContent);
+    auto* cutoffLayout = new QHBoxLayout(cutoffRow);
+    cutoffLayout->setContentsMargins(0, 0, 0, 0);
+    cutoffLayout->setSpacing(6);
+    m_confidenceCutoff = new QSlider(Qt::Horizontal, cutoffRow);
+    m_confidenceCutoff->setObjectName("cloudConfidenceCutoff");
+    m_confidenceCutoff->setRange(0, 100);
+    m_confidenceCutoff->setValue(0);
+    m_confidenceCutoff->setToolTip(tr("低于该可信度的集合不再显示在集合列表中；0 表示全部显示。"));
+    m_confidenceCutoffValue = new QLabel(QStringLiteral("0%"), cutoffRow);
+    m_confidenceCutoffValue->setObjectName("cloudConfidenceCutoffValue");
+    m_confidenceCutoffValue->setMinimumWidth(42);
+    m_confidenceCutoffValue->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    cutoffLayout->addWidget(m_confidenceCutoff, 1);
+    cutoffLayout->addWidget(m_confidenceCutoffValue);
+    advancedForm->addRow(tr("可信度截断"), cutoffRow);
+    auto* more = new QToolButton(advancedContent); more->setText(tr("更多"));
     more->setObjectName("cloudMoreButton"); more->setPopupMode(QToolButton::InstantPopup);
     auto* files = new QMenu(more); files->addAction(m_undo); files->addSeparator();
     auto* save = files->addAction(tr("保存点云标注…")); save->setObjectName("saveCloudAnnotationsAction");
@@ -405,8 +462,24 @@ PointCloudRelationsPanel::PointCloudRelationsPanel(QWidget* parent) : QWidget(pa
     m_analysisExportAction->setObjectName("exportCloudAnalysisAction");
     m_analysisExportAction->setToolTip(tr("面信息、点映射和原始点分开保存，附带按面查询脚本。"));
     more->setMenu(files);
-    footer->addWidget(m_detect, 1); footer->addWidget(m_reconstruct, 1); footer->addWidget(more);
-    layout->addWidget(m_cloudActions);
+    advancedForm->addRow(more);
+    m_advancedScroll->setWidget(advancedContent);
+    layout->addWidget(m_advancedToggle);
+    layout->addWidget(m_advancedScroll);
+    connect(m_advancedToggle, &QToolButton::toggled, this, [this](bool expanded) {
+        m_advancedToggle->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
+        m_advancedScroll->setVisible(expanded);
+    });
+    connect(m_collectionSort, &QComboBox::currentIndexChanged, this, [this] {
+        m_collectionSortMode = static_cast<CollectionSort>(m_collectionSort->currentData().toInt());
+        applyCollectionOrder();
+        applyFilter();
+    });
+    connect(m_confidenceCutoff, &QSlider::valueChanged, this, [this](int value) {
+        m_confidenceThreshold = value/100.0;
+        m_confidenceCutoffValue->setText(QStringLiteral("%1%").arg(value));
+        applyFilter();
+    });
     m_cancelCad = new QPushButton(tr("取消 CAD 重建"), this);
     m_cancelCad->setObjectName("cancelCadReconstructionButton"); m_cancelCad->hide();
     layout->addWidget(m_cancelCad);
@@ -433,8 +506,6 @@ PointCloudRelationsPanel::PointCloudRelationsPanel(QWidget* parent) : QWidget(pa
     connect(m_addRelation, &QAction::triggered, this, [this] { editRelation(true); });
     connect(m_editRelation, &QAction::triggered, this, [this] { editRelation(false); });
     connect(m_removeRelation, &QAction::triggered, this, [this] { if (selectedRelation()) emit removeRelationRequested(selectedRelation()); });
-    connect(m_detect, &QPushButton::clicked, this, &PointCloudRelationsPanel::detectRequested);
-    connect(m_reconstructAction, &QAction::triggered, this, &PointCloudRelationsPanel::reconstructRequested);
     connect(m_infer, &QPushButton::clicked, this, &PointCloudRelationsPanel::inferRequested);
     connect(m_undo, &QAction::triggered, this, &PointCloudRelationsPanel::undoRequested);
     connect(save, &QAction::triggered, this, &PointCloudRelationsPanel::saveRequested);
@@ -467,7 +538,8 @@ void PointCloudRelationsPanel::setCloudAvailable(bool available)
         auto* page = m_pages->widget(i);
         if (page != m_boundaryPage) page->setEnabled(available);
     }
-    m_cloudActions->setEnabled(available);
+    m_advancedToggle->setEnabled(available);
+    m_advancedScroll->setEnabled(available);
 }
 
 void PointCloudRelationsPanel::showBoundaryInspection(const QString& name, std::size_t points,
@@ -493,6 +565,7 @@ void PointCloudRelationsPanel::clearBoundaryInspection()
     m_boundaryActive = false;
     for (auto* layer : m_boundaryLayers) layer->setEnabled(false);
     m_contourControls->hide();
+    setContourConfirmed(false);
     m_closeBoundary->setEnabled(false);
     if (m_junctionPanel) m_boundaryPage->setCurrentWidget(m_junctionPanel);
 }
@@ -518,8 +591,17 @@ void PointCloudRelationsPanel::setContourFitState(bool busy, bool ready, const Q
     m_contourOptions->setEnabled(!busy);
     m_fitContour->setEnabled(m_boundaryActive && !busy);
     m_createContourSketch->setEnabled(m_boundaryActive && !busy && ready);
+    m_confirmContour->setEnabled(m_boundaryActive && !busy && (ready || m_confirmContour->isChecked()));
     m_contourStatus->setText(message);
     m_contourStatus->setVisible(!message.isEmpty());
+}
+
+void PointCloudRelationsPanel::setContourConfirmed(bool confirmed)
+{
+    m_confirmContour->setChecked(confirmed);
+    m_confirmContour->setText(confirmed ? tr("撤销 B-Rep 轮廓确认") : tr("用于闭合 B-Rep"));
+    m_confirmContour->setEnabled(m_boundaryActive && m_contourOptions->isEnabled() &&
+        (confirmed || m_createContourSketch->isEnabled()));
 }
 void PointCloudRelationsPanel::setSourceInfo(const QString& path, const QString& unit)
 {
@@ -555,6 +637,7 @@ void PointCloudRelationsPanel::showContextMenu(QTreeWidget* tree, const QPoint& 
         if (selectedRegion() > 0) {
             menu.addAction(m_showSurface); menu.addAction(m_showPoints);
             if (m_inspectBoundary->isEnabled()) menu.addAction(m_inspectBoundary);
+            if (m_inspectPhotos->isEnabled()) menu.addAction(m_inspectPhotos);
             menu.addSeparator();
             menu.addAction(m_editRegion); menu.addAction(m_refit);
             menu.addSeparator(); menu.addAction(m_append); menu.addAction(m_replace);
@@ -707,7 +790,42 @@ void PointCloudRelationsPanel::setDocument(const PointCloudSelection& document, 
         if (itemKey(*relationItems) == previousRelation) m_relationTree->setCurrentItem(*relationItems);
         ++relationItems;
     }
-    applyFilter(); updateSelection(); updateActions();
+    applyCollectionOrder(); applyFilter(); updateSelection(); updateActions();
+}
+
+void PointCloudRelationsPanel::applyCollectionOrder()
+{
+    auto* category = m_tree->topLevelItem(0);
+    if (!m_document || !category) return;
+    const QSignalBlocker blocker(m_tree);
+    auto* current = m_tree->currentItem();
+    std::vector<QTreeWidgetItem*> items;
+    for (int i = 0; i < category->childCount(); ++i) items.push_back(category->child(i));
+    const auto confidence = [this](int id) {
+        const auto* region = m_document->region(id);
+        return region ? region->confidence : 0.0;
+    };
+    const auto area = [this](int id) {
+        const auto* region = m_document->region(id);
+        return region ? region->supportValidation.value("area").toDouble() : 0.0;
+    };
+    std::stable_sort(items.begin(), items.end(), [&](QTreeWidgetItem* a, QTreeWidgetItem* b) {
+        const int first = a->data(0, IdRole).toInt(), second = b->data(0, IdRole).toInt();
+        // The unassigned collection is a utility entry, not a fitted set.
+        if (first == 0 || second == 0) return first != 0;
+        if (m_collectionSortMode == CollectionSort::Confidence) {
+            const double left = confidence(first), right = confidence(second);
+            if (left != right) return left > right;
+        } else if (m_collectionSortMode == CollectionSort::Area) {
+            const double left = area(first), right = area(second);
+            if (left != right) return left > right;
+        }
+        return first < second;
+    });
+    for (auto* item : items) category->takeChild(category->indexOfChild(item));
+    for (auto* item : items) category->addChild(item);
+    // Re-inserting detaches the current item, so restore it explicitly.
+    if (current) m_tree->setCurrentItem(current);
 }
 
 void PointCloudRelationsPanel::appendRelationNode(QTreeWidgetItem* parent, const PointCloudRelation& relation)
@@ -819,6 +937,12 @@ void PointCloudRelationsPanel::updateActions()
     m_showPoints->setEnabled(region);
     m_inspectBoundary->setEnabled(region && region->geometry == "plane" && !region->fitStale &&
                                   m_availableSurfaces.count(id));
+    m_inspectPhotos->setEnabled(m_photosReady && region && !region->fitStale && !region->parameters.isEmpty() &&
+                                 (m_availableSurfaces.count(id) || region->geometry == "plane"));
+    m_detectPhotoEdges->setEnabled(!m_busy && !m_photoBusy &&
+        std::any_of(m_document->regions().begin(), m_document->regions().end(), [](const auto& candidate) {
+            return !candidate.fitStale && !candidate.parameters.isEmpty();
+        }));
     m_showSurface->setChecked(region && m_displayedSurfaces.count(id));
     m_showPoints->setChecked(region && !m_displayedSurfaces.count(id));
     m_refit->setEnabled(region && !m_busy && m_document->regionPointCount(id) >= 20);
@@ -828,9 +952,7 @@ void PointCloudRelationsPanel::updateActions()
     m_addRelation->setEnabled(m_document->regions().size() >= 2);
     m_editRelation->setEnabled(selectedRelation() != 0); m_removeRelation->setEnabled(selectedRelation() != 0);
     m_undo->setEnabled(m_document->canUndo());
-    m_detect->setEnabled(!m_busy && (m_document->regionPointCount(0) >= 20 || !m_document->regions().empty()));
     m_infer->setEnabled(!m_busy && m_document->regions().size() >= 2);
-    m_reconstructAction->setEnabled(!m_busy && m_document->activePointCount() > 0);
     m_analysisExportAction->setEnabled(!m_busy && !m_analysisExportBusy && !m_document->regions().empty());
 }
 void PointCloudRelationsPanel::setPickedFace(int region)
@@ -890,6 +1012,14 @@ void PointCloudRelationsPanel::applyFilter()
                     };
                     matches = matchesDirection(group.firstDirection) || matchesDirection(group.secondDirection);
                 }
+                if (matches && tree == m_tree && m_confidenceThreshold > 0) {
+                    const int kind = item->data(0, KindRole).toInt();
+                    const int id = item->data(0, IdRole).toInt();
+                    if ((kind == Region || kind == PointList) && id > 0 && m_document) {
+                        const auto* region = m_document->region(id);
+                        if (region && region->confidence < m_confidenceThreshold) matches = false;
+                    }
+                }
                 item->setHidden(!matches);
             }
         }
@@ -939,6 +1069,15 @@ void PointCloudRelationsPanel::editRelation(bool create)
         emit setRelationRequested(id, first->currentData().toInt(), second->currentData().toInt(), type->currentData().toString());
 }
 void PointCloudRelationsPanel::setBusy(bool busy) { m_busy = busy; updateActions(); }
+void PointCloudRelationsPanel::setPhotoEvidenceState(bool busy, bool ready, const QString& status)
+{
+    m_photoBusy = busy;
+    m_photosReady = ready;
+    m_photoStatus->setText(status.left(360));
+    m_photoStatus->setToolTip(status.toHtmlEscaped());
+    m_photoStatus->setVisible(!status.isEmpty());
+    updateActions();
+}
 void PointCloudRelationsPanel::setAnalysisExportBusy(bool busy) { m_analysisExportBusy = busy; updateActions(); }
 void PointCloudRelationsPanel::setCadReconstructionBusy(bool busy, bool cancellable)
 {

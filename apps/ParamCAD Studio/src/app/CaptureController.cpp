@@ -1,4 +1,5 @@
 #include "app/CaptureController.h"
+#include "app/CapturePlan.h"
 
 #include "app/ProjectPaths.h"
 #include "ui/viewport/VTKViewer.h"
@@ -11,6 +12,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QScopeGuard>
+#include <QSaveFile>
 #include <QSize>
 
 namespace
@@ -55,14 +58,14 @@ QString sidecarNameFor(const QString& imageName)
 
 bool writeJsonObject(const QString& filePath, const QJsonObject& object, QString& error)
 {
-    QFile file(filePath);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+    QSaveFile file(filePath);
+    if (!file.open(QIODevice::WriteOnly)) {
         error = QObject::tr("无法打开 %1 进行写入").arg(filePath);
         return false;
     }
 
     const QByteArray payload = QJsonDocument(object).toJson(QJsonDocument::Indented);
-    if (file.write(payload) == -1) {
+    if (file.write(payload) != payload.size() || !file.commit()) {
         error = QObject::tr("无法写入 %1").arg(filePath);
         return false;
     }
@@ -124,9 +127,10 @@ QString CaptureController::createGroupDirectory()
     return base.filePath(group);
 }
 
-bool CaptureController::captureSingle(int width, int height)
+bool CaptureController::captureSingle(int width, int height, VTKViewer* stepViewer)
 {
-    if (m_viewer == nullptr || m_batchRunning) {
+    auto* viewer = stepViewer ? stepViewer : m_viewer;
+    if (viewer == nullptr || m_batchRunning) {
         return false;
     }
     if (width <= 0 || height <= 0) {
@@ -140,7 +144,13 @@ bool CaptureController::captureSingle(int width, int height)
         return false;
     }
 
-    const CameraParameters camera = m_viewer->cameraParameters();
+    const CameraParameters original = viewer->cameraParameters();
+    auto camera = original;
+    if (stepViewer) camera.parallelProjection = false;
+    const bool changed = original.parallelProjection != camera.parallelProjection;
+    if (changed) viewer->applyCamera(camera);
+    const auto restore = qScopeGuard([&] { if (changed) viewer->applyCamera(original); });
+    const QSize size(width, height), source = viewer->captureSourceSize();
     const OrbitParameters orbit = OrbitCamera::fromCamera(camera);
 
     CaptureShot shot;
@@ -152,13 +162,13 @@ bool CaptureController::captureSingle(int width, int height)
     shot.distance = orbit.distance;
     shot.camera = camera;
 
-    if (!m_viewer->captureImage(directory + QLatin1Char('/') + shot.imageName, width, height)) {
+    if (!viewer->captureImage(directory + QLatin1Char('/') + shot.imageName, width, height)) {
         m_lastError = tr("写入 %1 失败").arg(shot.imageName);
         emit captureFailed(m_lastError);
         return false;
     }
 
-    if (!writeSidecar(directory, shot, camera, width, height)) {
+    if (!writeSidecar(directory, shot, camera, size, source)) {
         emit captureFailed(m_lastError);
         return false;
     }
@@ -170,7 +180,7 @@ bool CaptureController::captureSingle(int width, int height)
     // one directory's worth of shots.
     const std::vector<CaptureShot> group{shot};
     if (!writeManifest(directory, shot.groupName, QStringLiteral("single"), orbit, false,
-                       {}, group, width, height)) {
+                       {}, group, size, source, stepViewer != nullptr)) {
         emit captureFailed(m_lastError);
         return false;
     }
@@ -181,9 +191,10 @@ bool CaptureController::captureSingle(int width, int height)
 }
 
 bool CaptureController::captureOrbit(const std::vector<OrbitRing>& rings, double distance,
-                                     int width, int height)
+                                     int width, int height, VTKViewer* stepViewer)
 {
-    if (m_viewer == nullptr || m_batchRunning) {
+    auto* viewer = stepViewer ? stepViewer : m_viewer;
+    if (viewer == nullptr || m_batchRunning) {
         return false;
     }
 
@@ -210,7 +221,10 @@ bool CaptureController::captureOrbit(const std::vector<OrbitRing>& rings, double
 
     // OrthogonalizeViewUp() already ran on this pose, so replaying it afterwards
     // restores the user's exact view.
-    const CameraParameters original = m_viewer->cameraParameters();
+    const CameraParameters original = viewer->cameraParameters();
+    auto base = original;
+    if (stepViewer) base.parallelProjection = false;
+    const QSize size(width, height), source = viewer->captureSourceSize();
 
     m_batchRunning = true;
     emit batchStateChanged(true);
@@ -221,48 +235,36 @@ bool CaptureController::captureOrbit(const std::vector<OrbitRing>& rings, double
 
     QString failure;
     int taken = 0;
-    for (const OrbitRing& ring : rings) {
-        const double step = 360.0 / static_cast<double>(ring.count);
-        for (int i = 0; i < ring.count && failure.isEmpty(); ++i) {
-            const double azimuth = step * static_cast<double>(i);
-            const OrbitParameters orbit{distance, azimuth, ring.elevationDeg};
+    for (const auto& view : orbitCaptureViews(rings, distance, base, !stepViewer)) {
+        viewer->applyCamera(view.camera);
 
-            m_viewer->applyCamera(OrbitCamera::toCamera(orbit, original, true));
+        CaptureShot shot;
+        shot.index = firstIndex + taken + 1;
+        shot.groupName = groupName;
+        shot.imageName = QStringLiteral("shot_%1.png").arg(taken, 3, 10, QLatin1Char('0'));
+        shot.azimuthDeg = view.orbit.azimuthDeg;
+        shot.elevationDeg = view.orbit.elevationDeg;
+        shot.distance = view.orbit.distance;
 
-            CaptureShot shot;
-            shot.index = firstIndex + taken + 1;
-            shot.groupName = groupName;
-            shot.imageName = QStringLiteral("shot_%1.png").arg(taken, 3, 10, QLatin1Char('0'));
-            shot.azimuthDeg = azimuth;
-            shot.elevationDeg = ring.elevationDeg;
-            shot.distance = distance;
-
-            const CameraParameters camera = m_viewer->cameraParameters();
-            shot.camera = camera;
-            if (!m_viewer->captureImage(directory + QLatin1Char('/') + shot.imageName,
-                                        width, height)
-                || !writeSidecar(directory, shot, camera, width, height)) {
-                failure = tr("拍摄 %1 失败").arg(shot.imageName);
-                break;
-            }
-
-            ++taken;
-            m_shots.push_back(shot);
-            groupShots.push_back(shot);
-            emit shotsChanged();
-            emit progressChanged(tr("正在拍摄 %1/%2").arg(taken).arg(totalCount));
-
-            // Rendering does not pump the event loop, so the progress label and
-            // shot list only repaint if events are flushed here. User input stays
-            // excluded so a click cannot re-enter this loop.
-            QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
-        }
-        if (!failure.isEmpty()) {
+        const CameraParameters camera = viewer->cameraParameters();
+        shot.camera = camera;
+        if (!viewer->captureImage(directory + QLatin1Char('/') + shot.imageName, width, height)
+            || !writeSidecar(directory, shot, camera, size, source)) {
+            failure = tr("拍摄 %1 失败").arg(shot.imageName);
             break;
         }
+
+        ++taken;
+        m_shots.push_back(shot);
+        groupShots.push_back(shot);
+        emit shotsChanged();
+        emit progressChanged(tr("正在拍摄 %1/%2").arg(taken).arg(totalCount));
+
+        // Flush repaints while keeping clicks out of the capture loop.
+        QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
     }
 
-    m_viewer->applyCamera(original);
+    viewer->applyCamera(original);
 
     // The legacy "orbit" block keeps describing the first ring; the rings array
     // carries the complete spherical sampling plan including the poles.
@@ -270,7 +272,7 @@ bool CaptureController::captureOrbit(const std::vector<OrbitRing>& rings, double
     const OrbitParameters manifestOrbit{distance, 0.0, firstElevation};
     const bool manifestWritten = writeManifest(directory, groupName, QStringLiteral("orbit"),
                                                manifestOrbit, true, rings, groupShots,
-                                               width, height);
+                                               size, source, stepViewer != nullptr);
 
     // Release the busy state before reporting, because the report opens a modal
     // dialog that runs a nested event loop.
@@ -290,7 +292,7 @@ bool CaptureController::captureOrbit(const std::vector<OrbitRing>& rings, double
 
 bool CaptureController::writeSidecar(const QString& directory, const CaptureShot& shot,
                                      const CameraParameters& camera,
-                                     int width, int height)
+                                     QSize size, QSize source)
 {
     QJsonObject root;
     root.insert(QStringLiteral("schema"), QStringLiteral("cadpc.capture.sidecar"));
@@ -302,15 +304,14 @@ bool CaptureController::writeSidecar(const QString& directory, const CaptureShot
     root.insert(QStringLiteral("camera"), cameraToJson(shot, camera));
 
     QJsonObject output;
-    output.insert(QStringLiteral("width"), width);
-    output.insert(QStringLiteral("height"), height);
+    output.insert(QStringLiteral("width"), size.width());
+    output.insert(QStringLiteral("height"), size.height());
     root.insert(QStringLiteral("output"), output);
 
     // captureImage() stretches the render window to the requested output size,
     // so the horizontal and vertical focal lengths of the resulting image
     // differ. Recording the pre-stretch window size lets a reconstruction build
     // correct intrinsics; without it the two are assumed equal.
-    const QSize source = m_viewer == nullptr ? QSize() : m_viewer->captureSourceSize();
     if (source.isValid()) {
         QJsonObject render;
         render.insert(QStringLiteral("width"), source.width());
@@ -331,7 +332,7 @@ bool CaptureController::writeManifest(const QString& directory, const QString& g
                                       const QString& mode, const OrbitParameters& orbit,
                                       bool hasOrbit, const std::vector<OrbitRing>& rings,
                                       const std::vector<CaptureShot>& groupShots,
-                                      int width, int height)
+                                      QSize size, QSize source, bool millimetres)
 {
     QJsonArray shots;
     for (const CaptureShot& shot : groupShots) {
@@ -351,6 +352,7 @@ bool CaptureController::writeManifest(const QString& directory, const QString& g
     root.insert(QStringLiteral("group"), groupName);
     root.insert(QStringLiteral("createdAt"), QDateTime::currentDateTime().toString(Qt::ISODate));
     root.insert(QStringLiteral("mode"), mode);
+    if (millimetres) root.insert(QStringLiteral("unit"), QStringLiteral("mm"));
 
     if (hasOrbit) {
         // The legacy orbit block describes the first ring alone. The rings array
@@ -388,11 +390,10 @@ bool CaptureController::writeManifest(const QString& directory, const QString& g
     root.insert(QStringLiteral("shots"), shots);
 
     QJsonObject output;
-    output.insert(QStringLiteral("width"), width);
-    output.insert(QStringLiteral("height"), height);
+    output.insert(QStringLiteral("width"), size.width());
+    output.insert(QStringLiteral("height"), size.height());
     root.insert(QStringLiteral("output"), output);
 
-    const QSize source = m_viewer == nullptr ? QSize() : m_viewer->captureSourceSize();
     if (source.isValid()) {
         QJsonObject render;
         render.insert(QStringLiteral("width"), source.width());
@@ -406,5 +407,26 @@ bool CaptureController::writeManifest(const QString& directory, const QString& g
         m_lastError = error;
         return false;
     }
+    return true;
+}
+
+bool CaptureController::registerRenderedPhotos(const QString& directory, std::vector<CaptureShot> photos,
+    const std::vector<OrbitRing>& rings, QSize size)
+{
+    if (photos.empty()) return false;
+    const auto group = QDir(directory).dirName();
+    int index = static_cast<int>(m_shots.size());
+    for (auto& shot : photos) {
+        shot.groupName = group;
+        shot.index = ++index;
+        if (!writeSidecar(directory, shot, shot.camera, size, size)) return false;
+    }
+    const bool orbit = !rings.empty();
+    const OrbitParameters first{photos.front().distance, photos.front().azimuthDeg, photos.front().elevationDeg};
+    if (!writeManifest(directory, group, orbit ? QStringLiteral("orbit") : QStringLiteral("single"),
+                       first, orbit, rings, photos, size, size, true)) return false;
+    m_shots.insert(m_shots.end(), photos.begin(), photos.end());
+    m_lastError.clear();
+    emit shotsChanged();
     return true;
 }

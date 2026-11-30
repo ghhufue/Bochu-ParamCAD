@@ -268,6 +268,7 @@ void PointCloudWorkspaceController::connectUi()
         m_analyseAfterCad = false;
         m_inferAfterCad = false;
         m_surfaceAnalysis.reset();
+        m_confirmedContours.clear();
         m_surfaceSupportReport = {};
         m_surfaceSupportReportFingerprint.clear();
         clearProjectionDebugResult();
@@ -282,8 +283,6 @@ void PointCloudWorkspaceController::connectUi()
     });
     connect(m_ui.relationsPanel, &PointCloudRelationsPanel::assignRequested, m_document,
             &PointCloudDocument::assignRegion);
-    connect(m_ui.relationsPanel, &PointCloudRelationsPanel::reconstructRequested,
-        this, &PointCloudWorkspaceController::reconstructCadWithoutProjection);
     connect(m_ui.relationsPanel, &PointCloudRelationsPanel::unassignRequested,
         m_document, &PointCloudDocument::unassignSelection);
     connect(m_ui.relationsPanel, &PointCloudRelationsPanel::saveRequested, this, [this] {
@@ -312,6 +311,30 @@ void PointCloudWorkspaceController::connectUi()
         emit logInfo(workspaceTr("点云标注已载入：%1").arg(path));
     });
     const auto refreshRelationships = [this] {
+        const auto& selection = m_document->selection();
+        if (m_confirmedContourRevision != selection.surfaceRevision()) {
+            const auto previousCount = m_confirmedContours.size();
+            for (auto it = m_confirmedContours.begin(); it != m_confirmedContours.end();) {
+                const auto* region = selection.region(it->first);
+                const auto members = selection.regionPoints(it->first);
+                const auto& entry = it->second;
+                if (region && !region->fitStale && region->parameters == entry.surfaceParameters &&
+                    std::equal(members.begin(), members.end(), entry.boundary.supportPointIds.begin(),
+                        entry.boundary.supportPointIds.end(), [](auto row, auto id) {
+                            return static_cast<reconstruction::PointId>(row) + 1 == id;
+                        })) {
+                    ++it;
+                } else {
+                    it = m_confirmedContours.erase(it);
+                }
+            }
+            m_confirmedContourRevision = selection.surfaceRevision();
+            if (m_confirmedContours.size() != previousCount) {
+                m_ui.relationsPanel->setContourConfirmed(m_confirmedContours.count(m_contourRegionId) != 0);
+                emit logInfo(workspaceTr("已清除 %1 个面片修改前确认的轮廓。")
+                    .arg(previousCount - m_confirmedContours.size()));
+            }
+        }
         m_ui.relationsPanel->setSourceInfo(m_document->sourcePath(), m_document->sourceUnit());
         m_ui.relationsPanel->setDocument(m_document->selection(), m_document->hasCloud());
         updateCadActions();
@@ -352,6 +375,8 @@ void PointCloudWorkspaceController::connectUi()
             this, &PointCloudWorkspaceController::startContourFit);
     connect(m_ui.relationsPanel, &PointCloudRelationsPanel::contourSketchRequested,
             this, &PointCloudWorkspaceController::createContourSketch);
+    connect(m_ui.relationsPanel, &PointCloudRelationsPanel::contourConfirmationChanged,
+            this, &PointCloudWorkspaceController::confirmContourForBrep);
     connect(m_ui.viewer, &VTKViewer::pointCloudSurfaceDisplayChanged, this, [this] {
         m_ui.relationsPanel->setSurfaceDisplayState(m_ui.viewer->availablePointCloudSurfaces(),
                                                    m_ui.viewer->displayedPointCloudSurfaces());
@@ -381,8 +406,6 @@ void PointCloudWorkspaceController::connectUi()
     connect(m_ui.relationsPanel, &PointCloudRelationsPanel::removeRelationRequested, m_document, &PointCloudDocument::removeRelation);
     connect(m_ui.relationsPanel, &PointCloudRelationsPanel::undoRequested,
         m_document, &PointCloudDocument::undo);
-    connect(m_ui.relationsPanel, &PointCloudRelationsPanel::detectRequested,
-            this, &PointCloudWorkspaceController::reconstructCadSurfaces);
     connect(m_ui.relationsPanel, &PointCloudRelationsPanel::cancelCadRequested,
             m_ui.cancelCadAction, &QAction::trigger);
     connect(m_ui.relationsPanel, &PointCloudRelationsPanel::refitRequested,this,[this](int id) {
@@ -420,14 +443,7 @@ void PointCloudWorkspaceController::connectUi()
         m_ui.propertyPanel->showReconstructPanel(visible);
     });
     connect(reconstructPanel, &ReconstructPanel::reconstructRequested,
-            this, [this, reconstructPanel](ReconstructRequest request) {
-                // The fusion spacing is a point-cloud property now, so both the
-                // in-memory reconstruction fusion and later downsampling share it.
-                const double spacing = reconstructPanel->downsampleSpacing();
-                if (spacing > 0.0) m_lastDownsampleSpacing = spacing;
-                request.voxelSizeMm = m_lastDownsampleSpacing;
-                startReconstruction(request);
-            });
+            this, &PointCloudWorkspaceController::startReconstruction);
     connect(reconstructPanel, &ReconstructPanel::downsampleRequested,
             this, &PointCloudWorkspaceController::applyDownsample);
     connect(reconstructPanel, &ReconstructPanel::cancelRequested,
@@ -667,7 +683,6 @@ void PointCloudWorkspaceController::applyDownsample(double voxelSizeMm)
         emit logInfo(workspaceTr("恢复原始点云：%1").arg(QFileInfo(root).fileName()));
         return;
     }
-    m_lastDownsampleSpacing = voxelSizeMm;
     double current = 0.0;
     if (pointcloud::isDownsampledCloud(active, &current) && qFuzzyCompare(current, voxelSizeMm)) {
         panel->setDownsampleStatus(workspaceTr("当前已是 %1 mm 的降采样点云。").arg(voxelSizeMm));
@@ -987,10 +1002,18 @@ void PointCloudWorkspaceController::startCadReconstruction(CadPath path)
     m_cadPreviewSurfaces = 0;
     m_cadPreviewSolid = false;
     std::optional<reconstruction::BrepClosureOptions> brepOptions;
-    if (closedBrep) brepOptions.emplace().collectInspection = true;
+    if (closedBrep) {
+        auto& closure = brepOptions.emplace();
+        closure.collectInspection = true;
+        if (m_confirmedContourRevision == m_document->selection().surfaceRevision()) {
+            for (const auto& entry : m_confirmedContours)
+                closure.planarBoundaries.push_back(entry.second.boundary);
+        }
+    }
+    m_cadUsedConfirmedContours = brepOptions && !brepOptions->planarBoundaries.empty();
     m_cadTask->start(std::move(cloud), *sourceUnit, std::move(hints),
                      m_ui.relationsPanel->surfaceTolerance(), m_surfaceAnalysis,std::move(relations),legacyAssembly,
-                     true, {}, true, legacyAssembly, meshCadSurfacePreview, brepOptions);
+                     true, {}, true, legacyAssembly, meshCadSurfacePreview, std::move(brepOptions));
     emit logInfo(closedBrep ? workspaceTr("开始从点云重建闭合 B-Rep。") :
         workspaceTr("仅点云重建：使用观测坐标、法向、单位和用户模板，不读取源模型或面对应表。"));
 }
@@ -1254,7 +1277,7 @@ void PointCloudWorkspaceController::onCadReconstructionFinished(const CadReconst
         QJsonObject details{{"partial_reconstruction",result.partialAssembly},
             {"features",qint64(m_modelingController->features().size())},
             {"document_revision",QString::number(m_document->revision())},{"cache",result.cache}};
-        if (result.closedBrep) details["brep_quality"] = closedBrepReport(*result.closedBrep);
+        if (result.closedBrep) details["brep_quality"] = closedBrepReport(*result.closedBrep, true);
         finishCliOperation(applied,
             applied?QString():commandError.isEmpty()?QStringLiteral("CAD result was cancelled, stale or not applied"):commandError,
             details);
@@ -1306,7 +1329,7 @@ void PointCloudWorkspaceController::onCadReconstructionFinished(const CadReconst
                                           .toJson(QJsonDocument::Compact)));
     }
     std::vector<DetectedPointCloudSurface> surfaces;
-    if (result.outcome == CadReconstructionResult::Outcome::Unsupported) {
+    if (result.outcome == CadReconstructionResult::Outcome::Unsupported && !m_cadUsedConfirmedContours) {
         const double sourceScale = cloudUnit(*m_document) == reconstruction::LengthUnit::Meter ? 1000.0 : 1.0;
         const auto& preview = result.sourceSurfacePreview ? *result.sourceSurfacePreview : result.analysis;
         surfaces = describeAnalysisPatches(preview, m_document->sourceCloud().positions.size(),

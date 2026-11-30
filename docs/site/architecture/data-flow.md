@@ -1,6 +1,6 @@
 # 端到端数据流
 
-本页沿一条真实的重建链路说明数据形态的变化：多视角图像如何变成带单位声明的点云，点云如何变成曲面证据与有限面片，识别候选如何变成特征历史与 B-Rep，最后又如何写入工程文件和 STEP。每一步的输入、输出与归属都以当前代码为准。
+本页从多视角图像追踪到带尺度的点云和有限面片。曲面证据可用于构建闭合 B-Rep，也可通过参数化识别形成特征历史。两类结果都可保存工程并导出 STEP。
 
 只看点云转模型时，可先读[五个模块总览](/modules/point-cloud-to-cad)。下图中的1–5与该主线一致；本页进一步说明数据身份和提交契约。
 
@@ -16,8 +16,13 @@ flowchart TD
     PRE --> EVI["1 曲面分割<br/>PrimitiveEvidence + 初步拆片"]
     EVI --> SUP["2 曲面拓展与有限支撑验证"]
     SUP --> PATCH["合格有限面片 + 几何关系"]
-    PATCH --> REC["3 特征与实体识别"]
+    PATCH --> CLOSED["闭合重建<br/>轮廓缝合或空间切分 → 质检"]
+    CLOSED --> PCAD
+    CLOSED --> STEP
+    PATCH --> REC["3 参数化特征与实体识别"]
     REC --> SCENE["SurfaceScene v1<br/>有限边界、关系、快照指纹"]
+    REC --> HINT["有模板：引导识别"]
+    HINT --> CAND
     SCENE --> INFER["实体推断<br/>候选 → 评分 → 组合搜索"]
     INFER --> CAND["CompoundCandidate<br/>通过复验的候选"]
     SUP -. "仅离线 --legacy-assembly" .-> ASM["4 旧装配分组与闭合"]
@@ -79,9 +84,13 @@ flowchart TD
 - 支持点必须属于当前快照，否则索引返回 `Surface support references a different point snapshot`；
 - 关系推断以面片为节点，关系端点保存的是 `PatchId`，自动关系只是假设，不强制改几何。
 
+## 闭合 B-Rep
+
+默认 CAD 重建由 `ClosedBrepReconstructor` 使用毫米坐标下的观测、曲面及关系构建单个闭合实体。Studio 可附带当前面片确认的平面轮廓，参与缝合或后续空间切分。质检通过后，工作区将 B-Rep 提交到视口，PCAD 通过 `body.brep` 保存几何。操作和诊断见[闭合 B-Rep 重建与检查](/modules/closed-brep)。
+
 ## 表面场景与实体推断
 
-模板列表为空时，生产任务不再把面片直接交给旧装配链，而是先把分析结果导出为 `SurfaceScene`（`core/geometric_reconstruction/src/solid_inference/SurfaceSceneAdapter.cpp`）：
+参数化重建在模板列表为空时，将分析结果导出为 `SurfaceScene`（`core/geometric_reconstruction/src/solid_inference/SurfaceSceneAdapter.cpp`）。
 
 - 场景头保存 schema 版本、单位、分析指纹、源观测指纹、设置指纹和距离/角度容差；
 - 每个场景面片保存支持点、质心、材料法向、方向是否已知、边界状态、边界环、支撑置信度、残差与间距；
@@ -89,11 +98,12 @@ flowchart TD
 - 只有“一个外环 + 若干孔”的简单域标记为闭合，其余保持开放或歧义；
 - 场景关系的端点仍引用当前分析快照中的面片 ID。
 
-`inferSolids()` 消费场景并生成候选。当前实现的生成器只有观测闭合壳与平行端盖拉伸：
+`inferSolids()` 使用场景生成以下候选。
 
 - 观测闭合壳要求至少 4 个闭合、已定向的平面面片，边界共享且每条边恰好使用两次；
 - 平行端盖拉伸要求两个平行端盖、可匹配的外轮廓和正深度；通孔与盲孔需要同轴观测圆柱壁，盲孔还需要匹配的孔底环；
-- 深度只来自两端平面的方程间距，外壁标记为推断面。
+- 拉伸深度来自两个端面平面的间距，外壁标记为推断面；
+- 完整解析曲面体可由球、带端盖圆柱、圆锥或圆台、圆环面生成，受各自的方向、端面和覆盖条件约束。
 
 候选先经过 OCCT 重建校验，再用观测统一评分。评分包含距离分位数、法向、内部占据冲突、关系一致度和复杂度；接受门槛为覆盖率 0.90、P95 距离不超过 4 倍容差、占据冲突不超过 `max(2, 0.5% × 点数)`。通过筛选的候选进入有限 Beam Search，组合 `NewBody`、`Join`、`Cut`，最后按分差和材料等价性选择。算法细节见[表面场景与实体推断](/algorithms/solid-inference)。
 
@@ -103,7 +113,7 @@ flowchart TD
 
 ## 候选、特征历史与 B-Rep
 
-默认实体推断把选中的特征程序写入 `CompoundCandidate::projectionPrograms`，把只有轮廓体的结果写入 `profileBodies`，未解释点写入 `unresolvedPointIds`。模板路径和离线 legacy 装配仍可能产生长方体、多边形棱柱、贯穿孔和独立曲面实体。所有结果都附带覆盖率、占据误差、置信度与诊断信息。此时仍没有 B-Rep，候选只是“可以尝试这样建模”的提案。
+参数化实体推断把选中的特征程序写入 `CompoundCandidate::projectionPrograms`，把轮廓体结果写入 `profileBodies`，未解释点写入 `unresolvedPointIds`。模板路径和离线 legacy 装配也会输出建模候选。候选附带覆盖率、占据误差、置信度与诊断信息，再由建模层提交。
 
 提交时由 `planCompoundCandidate` 生成 `ModelPatch`（`core/geometric_reconstruction/src/modeling/ModelingAdapter.cpp`）：
 
@@ -116,7 +126,7 @@ flowchart TD
 
 `ModelingCore::apply` 是唯一的正式写入点（`core/parametric_modeling/src/ModelingCore.cpp`）。它再次核对修订，顺序执行命令；任一命令失败或 `PartDocument::rebuild` 失败时，把文档恢复为执行前的副本并返回错误，修订不变。全部成功才递增修订并返回受影响的 `FeatureId` 列表。因此“识别成功”与“建模成功”是两件事，前者不保证后者。
 
-重放完成后得到特征历史与 `TopoDS_Shape`。草图校验、OCCT 构面、布尔运算与语义面解析都在建模层完成；几何重建层只通过 `ModelPatch` 与建模核心交互，不持有或修改 B-Rep。
+重放完成后得到特征历史与 `TopoDS_Shape`。参数化建模层负责草图校验、OCCT 构面、布尔运算与语义面解析。
 
 ## 输出与持久化
 
@@ -124,14 +134,14 @@ PCAD 是客户端的版本化工程文件（`apps/ParamCAD Studio/src/io/Project
 
 | 清单字段 | 内容 |
 | --- | --- |
-| `schema` / `version` | 固定为 `paramcad.project`，常规为版本 2；存在带 `targetBody` 的拉伸时写版本 3；草图包含圆弧时写版本 4 |
+| `schema` / `version` | 固定为 `paramcad.project`，按特征内容选择[工程格式版本](/modules/persistence) |
 | `features` | 完整特征历史的编码数组，保存前会在临时模型上先还原验证 |
 | `view` | 相机、背景、渲染尺寸、纹理投影等视图状态 |
 | `selection` | 当前选中的点 ID 列表 |
 | `cloudName` / `cloudUnit` | 点云文件名与源单位 |
 | `assets` | 按实际内容包含 `body.brep`、`cloud.ply`、`annotations.json`、`texture.png`，并记录名称、字节数与 SHA-256 |
 
-重开时逐项校验 schema、版本、资源白名单、文件长度与哈希，再还原特征历史并检查 `body.brep` 的 B-Rep 有效性。版本 1、2、3、4 都可读，保证旧工程不会因新增投影布尔目标体或圆弧草图而失效。
+重开时逐项校验 schema、版本、资源白名单、文件长度与哈希，再还原特征历史并检查 `body.brep` 的 B-Rep 有效性。支持的版本及兼容规则见[工程保存与 STEP 导出](/modules/persistence)。
 
 STEP 导出由 `core/parametric_modeling/src/StepExporter.cpp` 调用 `STEPControl_Writer` 写出当前 B-Rep；验证入口还会回读并检查实体是否有效。客户端回读使用 `apps/ParamCAD Studio/src/io/StepModelLoader.cpp`，读入、传输根对象并校验非空形状，然后把形状平移到质心位于原点以便视口环绕（无封闭体积时改用包围盒中心）；距离与尺寸不变，原文件中的装配位置不被保留。
 
@@ -144,4 +154,4 @@ outputs/
 └── screenshots/<yyyyMMdd_HHmmss>.png  单帧视口截图
 ```
 
-这条链路的边界很清楚：图像重建只对“点云与尺度”负责，几何重建只对“证据与候选”负责，建模层只对“特征历史与 B-Rep”负责，客户端负责编排和持久化。任一环节的失败都不会越过下一条边界。
+图像后端产出点云和尺度，几何重建提供闭合实体或参数化候选，建模层提交可编辑特征，客户端管理工作区与文件保存。

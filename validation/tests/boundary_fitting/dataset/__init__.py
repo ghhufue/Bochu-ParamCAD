@@ -1,0 +1,1 @@
+"""Synthetic boundary fixture generation."""

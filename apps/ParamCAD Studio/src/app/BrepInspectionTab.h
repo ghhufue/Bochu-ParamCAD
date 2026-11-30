@@ -8,6 +8,7 @@
 class QCheckBox;
 class QComboBox;
 class QLabel;
+class QPlainTextEdit;
 class QSlider;
 class VTKViewer;
 class vtkActor;
@@ -27,13 +28,17 @@ protected:
 
 private:
     QString cellLabel(reconstruction::BrepInspectionCell::Label label) const;
+    const reconstruction::BrepInspectionAttempt& activeAttempt() const;
+    void updateAttempt(bool preferFinal);
     void frameResult();
     void updateDisplay();
     void updateClipping();
 
     VTKViewer* m_viewer;
+    QComboBox* m_attempt;
     QComboBox* m_layer;
     QComboBox* m_cell;
+    QComboBox* m_cutter;
     QComboBox* m_holeStage;
     QCheckBox* m_showOutside;
     QCheckBox* m_showPoints;
@@ -42,7 +47,11 @@ private:
     QLabel* m_clipValue;
     QLabel* m_summary;
     QLabel* m_details;
+    QPlainTextEdit* m_evidence;
     std::shared_ptr<const reconstruction::BrepInspection> m_inspection;
+    std::vector<std::shared_ptr<const reconstruction::BrepInspectionAttempt>> m_attempts;
+    std::optional<reconstruction::BrepSurfaceCoverage> m_coverage;
+    std::size_t m_preferredAttempt = 0;
     TopoDS_Solid m_finalSolid;
     vtkSmartPointer<vtkPlane> m_clip;
     vtkSmartPointer<vtkActor> m_cuttingActor;

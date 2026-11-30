@@ -131,7 +131,7 @@ Write-Host "Packaging binaries from $release"
 $name = "ParamCAD-Studio-$Version-windows-x64-full-$ColmapFlavor"
 $stage = Join-Path $projectRoot "artifacts\staging\release\$name"
 Reset-Directory $stage
-foreach ($directory in @('app','app\plugins','deps','core\reconstruction\colmap_reconstruction','core\reconstruction\structured_light','installer','docs\licenses')) {
+foreach ($directory in @('app','app\plugins','deps','core\reconstruction\colmap_reconstruction','core\reconstruction\structured_light','tools\image_evidence','installer','docs\licenses')) {
     New-Item -ItemType Directory -Path (Join-Path $stage $directory) -Force | Out-Null
 }
 $app = Join-Path $stage 'app'
@@ -178,6 +178,9 @@ foreach ($runtime in @($app,$pythonRoot,(Join-Path $stage 'deps\colmap\bin'))) {
 $binaryCount = Assert-AppRuntime $app @((Join-Path $QtRoot 'bin'),(Join-Path $VcpkgRoot 'installed\x64-windows\bin'),$crtDirectory) -TrimUnused
 $pythonBinaryCount = Assert-PythonNativeRuntime $pythonRoot
 $pipeline = Join-Path $projectRoot 'core\reconstruction'
+foreach ($name in @('contract.py','opencv_rgb.py','studio_worker.py')) {
+    Copy-Item -LiteralPath (Join-Path $projectRoot "tools\image_evidence\$name") -Destination (Join-Path $stage 'tools\image_evidence')
+}
 Copy-Item -LiteralPath (Join-Path $pipeline 'reconstruct.py'),(Join-Path $pipeline 'camera_info.example.json') -Destination (Join-Path $stage 'core\reconstruction')
 Copy-Item -LiteralPath (Join-Path $pipeline 'reconstruct_structured_light.py') -Destination (Join-Path $stage 'core\reconstruction')
 Copy-Item -LiteralPath (Join-Path $pipeline 'render_structured_light.py') -Destination (Join-Path $stage 'core\reconstruction')

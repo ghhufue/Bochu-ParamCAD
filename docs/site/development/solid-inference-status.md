@@ -1,11 +1,11 @@
 # 实体推断实现状态与差距
 
-> 本页对应当前产品版本 **0.3.35**（2026-11-22）。实体推断主体来自提交 `d307f00`（`Infer CAD solids from point-cloud surface scenes`），之后的工作树补充了实时预览与进度回调。
-> 方案原文与目标设计见[实体推断实施方案（参考）](/development/solid-inference-plan)。本页只记录可以从当前工作树验证的实现、偏差与未完成项。
+> 本页记录 **0.3.35**（2026-11-22）时的实现与方案差距。当前默认 CAD 路线见[闭合 B-Rep 重建与检查](/modules/closed-brep)，参数化重建的现行生成器见[表面场景与实体推断](/algorithms/solid-inference)。
+> 方案原文见[实体推断实施方案（参考）](/development/solid-inference-plan)。
 
 ## 结论摘要
 
-当前工作树已经把**默认自动重建**从“旧装配闭合链”切换到“SurfaceScene + 实体推断”：
+0.3.35 的自动重建已使用 `SurfaceScene` 与实体推断。
 
 - 上游曲面分析结果会导出为带指纹、有限边界和关系的 `SurfaceScene`；
 - 下游实现观测闭合壳与平行端盖拉伸两类候选，支持通孔、盲孔、评分、Beam 组合搜索和材料歧义判定；

@@ -17,6 +17,8 @@ struct SurfaceOwnershipResult {
     // Recovery proposal IDs aligned with surfaces. These IDs precede the
     // ownership and final-validation proposal numbering spaces.
     std::vector<SurfaceId> sourceRecoveryProposalIds;
+    // Final validation patch IDs for split finite domains, or zero for a shared decision.
+    std::vector<PatchId> validatedPatchIds;
     SurfaceSupportValidationReport finalSupportValidation;
     std::size_t assignedPoints = 0;
     std::size_t preferredPlaneCount = 0;

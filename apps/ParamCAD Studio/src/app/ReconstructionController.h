@@ -14,7 +14,7 @@ struct ReconstructRequest
     QString imageDirectory;
     QString outputRoot;
     QString engine = QStringLiteral("auto"); // auto | colmap | structured_light
-    double voxelSizeMm = 0.2;
+    double voxelSizeMm = 0.0;
     double minContrast = 8;
     bool useCameraInfo = true;
     bool dense = false;

@@ -324,6 +324,12 @@ void MainWindow::createWorkspaceControllers()
     m_relationsPanel->setJunctionPanel(m_planarJunctionPanel);
     connect(m_planarJunctionPanel, &PlanarJunctionPanel::boundaryInspectionRequested,
             m_relationsPanel, &PointCloudRelationsPanel::boundaryInspectionRequested);
+    connect(m_relationsPanel, &PointCloudRelationsPanel::photoDetectionRequested,
+            m_planarJunctionPanel, &PlanarJunctionPanel::preparePhotos);
+    connect(m_relationsPanel, &PointCloudRelationsPanel::facePhotoInspectionRequested,
+            m_planarJunctionPanel, &PlanarJunctionPanel::inspectPreparedPhotos);
+    connect(m_planarJunctionPanel, &PlanarJunctionPanel::photoStateChanged,
+            m_relationsPanel, &PointCloudRelationsPanel::setPhotoEvidenceState);
     connect(m_planarJunctionPanel, &PlanarJunctionPanel::viewportRequested, this, [this](VTKViewer* viewer) {
         showViewportTab(viewer, tr("面片交线与边界"));
     });
@@ -384,13 +390,10 @@ void MainWindow::createWorkspaceControllers()
     connect(m_projectController, &ProjectController::projectPathChanged, this, [this](const QString& path) {
         setWindowTitle(tr("CAD 与点云工作台 — %1").arg(QFileInfo(path).fileName()));
     });
-    connect(capture, &CaptureController::batchStateChanged, m_projectController, &ProjectController::setCaptureBusy);
-    connect(capture, &CaptureController::batchStateChanged, this, [this](bool busy) {
+    connect(m_captureWorkspace, &CaptureWorkspaceController::captureBusyChanged, this, [this](bool busy) {
         m_captureBusy = busy;
-        if (busy) showDocumentViewport();
         m_viewportTabs->tabBar()->setEnabled(!busy);
     });
-    connect(m_captureWorkspace,&CaptureWorkspaceController::captureBusyChanged,this,[this](bool busy){m_captureBusy=busy;});
     connect(m_captureWorkspace,&CaptureWorkspaceController::captureBusyChanged,m_projectController,&ProjectController::setCaptureBusy);
 
     WorkspaceController* workspaces[] = {
@@ -514,13 +517,21 @@ void MainWindow::createActions()
     m_datumPlanesAction->setChecked(true);
     m_datumPlanesAction->setToolTip(tr("显示 XY、YZ 和 XZ 基准面"));
 
-    m_captureToolAction = new QAction(tr("拍摄"), this);
-    m_captureToolAction->setCheckable(true);
-    m_captureToolAction->setToolTip(tr("在属性面板中显示拍摄页"));
+    m_captureToolAction = new QAction(tr("拍摄 STEP…"), this);
+    m_captureToolAction->setObjectName(QStringLiteral("stepCaptureToolAction"));
+    m_captureToolAction->setToolTip(tr("打开拍摄页，可为 STEP 模型拍摄带标定信息的照片"));
 
     m_reconstructToolAction = new QAction(tr("重建点云"), this);
     m_reconstructToolAction->setCheckable(true);
     m_reconstructToolAction->setToolTip(tr("由多视角图像重建点云"));
+    m_externalTriggerAction = new QAction(tr("从 STEP 模型采样点云"), this);
+    m_externalTriggerAction->setObjectName(QStringLiteral("sampleStepCloudsAction"));
+    m_externalTriggerAction->setToolTip(
+        tr("在属性面板中按外部参数定义触发采样脚本，生成本地点云数据集。"));
+    m_buildBoundaryFittingDatasetAction = new QAction(tr("生成边界拟合数据集"), this);
+    m_buildBoundaryFittingDatasetAction->setObjectName(QStringLiteral("buildBoundaryFittingDatasetAction"));
+    m_buildBoundaryFittingDatasetAction->setToolTip(
+        tr("从闭合面域采样点云并替换上一批边界拟合测试数据。"));
     m_textEditAction = new QAction(tr("文字修改参数"), this);
     m_textEditAction->setObjectName("textParameterEditAction");
     m_textEditAction->setToolTip(tr("打开中文尺寸修改与预览"));
@@ -578,7 +589,8 @@ void MainWindow::createMenus()
     auto* hyperparameters = settingsMenu->addAction(tr("超参数"));
     hyperparameters->setObjectName(QStringLiteral("hyperparametersAction"));
     connect(hyperparameters,&QAction::triggered,this,[this] {
-        showHyperparameterSettings(this,[this] {m_viewer->refreshPointCloudSurfaceSettings();});
+        showHyperparameterSettings(this, [this] { m_viewer->refreshPointCloudSurfaceSettings(); },
+            [this] { m_captureWorkspace->captureSettingsChanged(); });
     });
     auto* clearCache = settingsMenu->addAction(tr("清理点云缓存…"));
     clearCache->setObjectName(QStringLiteral("clearReconstructionCacheAction"));
@@ -602,9 +614,11 @@ void MainWindow::createMenus()
     QMenu* toolsMenu = menuBar()->addMenu(tr("工具(&T)"));
     toolsMenu->addAction(m_textureAction);
     toolsMenu->addSeparator();
-    toolsMenu->addAction(m_screenshotAction);
-    toolsMenu->addAction(m_captureToolAction);
-    toolsMenu->addAction(m_captureAction);
+    QMenu* captureMenu = toolsMenu->addMenu(tr("拍摄"));
+    captureMenu->setObjectName(QStringLiteral("captureMenu"));
+    captureMenu->addAction(m_screenshotAction);
+    captureMenu->addAction(m_captureToolAction);
+    captureMenu->addAction(m_captureAction);
     toolsMenu->addAction(m_reconstructToolAction);
     toolsMenu->addAction(m_analyzeCadSurfacesAction);
     toolsMenu->addAction(m_reconstructCadAction);
@@ -614,6 +628,11 @@ void MainWindow::createMenus()
     toolsMenu->addAction(m_newSketchAction);
     toolsMenu->addAction(m_openModelingTabAction);
     toolsMenu->addAction(m_textEditAction);
+    toolsMenu->addSeparator();
+    QMenu* validationMenu = toolsMenu->addMenu(tr("测试与验证"));
+    validationMenu->setObjectName(QStringLiteral("testsAndValidationMenu"));
+    validationMenu->addAction(m_externalTriggerAction);
+    validationMenu->addAction(m_buildBoundaryFittingDatasetAction);
 
     QMenu* helpMenu = menuBar()->addMenu(tr("帮助(&H)"));
     QAction* aboutAction = helpMenu->addAction(tr("关于"));
@@ -656,7 +675,10 @@ void MainWindow::createCentralArea()
     connect(m_viewportTabs, &QTabWidget::tabCloseRequested, this, [this](int tab) {
         auto* page = m_viewportTabs->widget(tab);
         if (!page || page == m_documentViewport) return;
-        if (auto* viewer = viewportOf(page)) viewer->setRenderingActive(false);
+        if (auto* viewer = viewportOf(page)) {
+            if (m_captureWorkspace) m_captureWorkspace->detachStepViewport(viewer);
+            viewer->setRenderingActive(false);
+        }
         m_viewportTabs->removeTab(tab);
         page->hide();
         if (page != m_brepInspectionTab &&
@@ -734,6 +756,9 @@ void MainWindow::createDockPanels()
     propertyDock->setMinimumWidth(400);
     addDockWidget(Qt::RightDockWidgetArea, propertyDock);
     connect(m_projectionDebugAction, &QAction::triggered, propertyDock, &QWidget::show);
+    connect(m_captureToolAction, &QAction::triggered, propertyDock, &QWidget::show);
+    connect(m_externalTriggerAction, &QAction::triggered, propertyDock, &QWidget::show);
+    connect(m_buildBoundaryFittingDatasetAction, &QAction::triggered, propertyDock, &QWidget::show);
 
     m_console = new QPlainTextEdit(this);
     m_console->setReadOnly(true);
@@ -796,6 +821,10 @@ void MainWindow::connectUi()
     connect(m_analyzeCadSurfacesAction, &QAction::triggered, this, &MainWindow::showDocumentViewport);
     connect(m_analyzeCadSurfacesAction, &QAction::triggered, m_pointCloudWorkspace,
             &PointCloudWorkspaceController::reconstructCadSurfaces);
+    connect(m_externalTriggerAction, &QAction::triggered,
+            m_propertyPanel, &PropertyPanel::showExternalTrigger);
+    connect(m_buildBoundaryFittingDatasetAction, &QAction::triggered,
+            m_propertyPanel, &PropertyPanel::showBoundaryFittingDatasetTrigger);
     connect(m_reconstructCadAction, &QAction::triggered, this, &MainWindow::showDocumentViewport);
     connect(m_reconstructCadAction, &QAction::triggered, m_pointCloudWorkspace, &PointCloudWorkspaceController::reconstructCad);
     connect(m_viewer, &VTKViewer::bodyShapeChanged, this, [this](const TopoDS_Shape& shape) {
@@ -820,6 +849,13 @@ void MainWindow::connectUi()
     });
     connect(m_captureWorkspace, &CaptureWorkspaceController::documentViewportRequested,
             this, &MainWindow::showDocumentViewport);
+    connect(m_captureWorkspace, &CaptureWorkspaceController::stepViewportRequested, this, [this](VTKViewer* viewer) {
+        showViewportTab(viewer, tr("STEP 拍摄预览"));
+    });
+    connect(m_captureWorkspace, &CaptureWorkspaceController::stepViewportDismissed, this, [this](VTKViewer* viewer) {
+        const int index = m_viewportTabs->indexOf(viewer);
+        if (index >= 0) emit m_viewportTabs->tabCloseRequested(index);
+    });
     connect(m_closeAction, &QAction::triggered, m_modelViewController, &ModelViewController::closeModel);
     connect(m_closeAction, &QAction::triggered,
             m_pointCloudWorkspace, &PointCloudWorkspaceController::cancelCadReconstruction);

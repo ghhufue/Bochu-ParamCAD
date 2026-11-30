@@ -10,6 +10,8 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QJsonDocument>
+#include <QJsonArray>
+#include <QPlainTextEdit>
 #include <QProcess>
 #include <QSlider>
 #include <QStandardItemModel>
@@ -65,19 +67,32 @@ int main(int argc,char** argv){
             page->findChild<VTKViewer*>() != viewport, "Inspection uses its own viewport tab");
         auto* layer = page->findChild<QComboBox*>("brepInspectionLayer");
         auto* cells = page->findChild<QComboBox*>("brepInspectionCell");
+        auto* attempts = page->findChild<QComboBox*>("brepInspectionAttempt");
+        auto* cutters = page->findChild<QComboBox*>("brepInspectionCutter");
+        auto* evidence = page->findChild<QPlainTextEdit*>("brepInspectionEvidence");
         auto* axis = page->findChild<QComboBox*>("brepInspectionClipAxis");
         auto* slice = page->findChild<QSlider*>("brepInspectionClipPosition");
         require(layer && layer->count() == 4 && layer->currentIndex() == 2 &&
             cells && cells->count()==quality["sub_solid_count"].toInt()+1 && axis && slice && !slice->isEnabled(),
             "Inspection starts at the final solid and exposes matching cell data and clipping");
+        require(attempts && attempts->count() == quality["attempts"].toArray().size() &&
+            attempts->currentIndex() + 1 == quality["preferred_attempt"].toInt() &&
+            evidence && evidence->isReadOnly() && evidence->isVisible() && !evidence->toPlainText().isEmpty() &&
+            quality["surface_coverage"].toObject()["covered_area_fraction"].toDouble() > .95,
+            "Inspection and the online report expose the selected attempt and surface coverage");
         require(!qobject_cast<QStandardItemModel*>(layer->model())->item(3)->isEnabled(),
             "Inspection disables the hole cut layer for a block without holes");
         layer->setCurrentIndex(1);
+        const auto summaryEvidence = evidence->toPlainText();
         cells->setCurrentIndex(1);
+        require(evidence->toPlainText() != summaryEvidence, "Selecting a cell reveals its graph evidence");
         axis->setCurrentIndex(3);
         slice->setValue(650);
         require(slice->isEnabled(), "Selecting a clipping axis enables the slice slider");
         layer->setCurrentIndex(0);
+        require(cutters && cutters->count() == 7 && cutters->isVisible(),
+            "The six cutting faces can be examined individually");
+        cutters->setCurrentIndex(1);
         layer->setCurrentIndex(2);
         tabs->tabCloseRequested(tabs->indexOf(page));
         inspection->trigger();

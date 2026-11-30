@@ -40,9 +40,11 @@ const sections = [
         ],
       },
       {
-        text: '二、点云转参数化模型',
+        text: '二、点云转 CAD',
         collapsed: false,
         items: [
+          { text: '闭合 B-Rep 重建与检查', link: '/modules/closed-brep' },
+          { text: '多视角照片轮廓检查', link: '/modules/photo-contours' },
           { text: '五个模块总览', link: '/modules/point-cloud-to-cad' },
           {
             text: '1. 曲面分割',

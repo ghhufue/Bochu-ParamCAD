@@ -6,8 +6,11 @@
 #include "app/ModelingController.h"
 #include "app/ModelViewController.h"
 #include "io/StepModelLoader.h"
+#include "io/CalibratedPhotoSet.h"
 #include "io/ProjectStore.h"
 #include "app/ReconstructionController.h"
+#include "capture/QualityEvaluation.h"
+#include "capture/ScanPlanner.h"
 #include "ui/panels/CapturePanel.h"
 #include "ui/panels/PointCloudRelationsPanel.h"
 #include "ui/panels/PointCloudPanel.h"
@@ -34,6 +37,8 @@
 #include <QDir>
 #include <QDoubleSpinBox>
 #include <QDialog>
+#include <QDockWidget>
+#include <QSpinBox>
 #include <QToolButton>
 #include <QElapsedTimer>
 #include <QEventLoop>
@@ -44,6 +49,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -94,11 +100,202 @@ void verifyMainMenu(MainWindow& window)
         require(entries == 1, "command appears once in the main menus");
     };
     verify("Open Model", "&File");
-    for (const auto* command : {"New Sketch", "Capture Image", "Reconstruct Point Cloud",
+    for (const auto* command : {"New Sketch", "Reconstruct Point Cloud",
                                 "Analyze Surfaces and Relations", "Generate Closed B-Rep",
                                 "Parametric Modeling", "Edit parameters by text"}) {
         verify(command, "&Tools");
     }
+    QMenu* toolsMenu = nullptr;
+    for (auto* menuAction : window.menuBar()->actions()) {
+        if (menuAction->menu() && menuAction->menu()->title() == QLatin1String("&Tools")) {
+            toolsMenu = menuAction->menu();
+        }
+    }
+    require(toolsMenu, "main menu bar exposes Tools");
+    auto* captureMenu = window.findChild<QMenu*>("captureMenu");
+    require(captureMenu && toolsMenu->actions().contains(captureMenu->menuAction()) &&
+                captureMenu->menuAction()->text() == QStringLiteral("Capture"),
+            "Tools exposes the capture submenu");
+    for (const auto* command : {"Viewport screenshot", "Capture STEP...", "Capture Image"}) {
+        require(captureMenu->actions().contains(action(window, QString::fromLatin1(command))),
+                "capture submenu groups the screenshot and capture commands");
+    }
+}
+
+bool sameVector(const double first[3], const double second[3]);
+
+void verifyCoverageOcclusion()
+{
+    capture::Geometry geometry;
+    geometry.positions = {{-1,-1,0}, {1,-1,0}, {0,1,0}, {-1,-1,1}, {1,-1,1}, {0,1,1}};
+    geometry.triangles = {{0,1,2}, {3,4,5}};
+    const capture::CoverageView front{{}, capture::lookAt({0,0,10}, {0,0,0}, {0,1,0}), 2.1};
+    const capture::CoverageView back{{}, capture::lookAt({0,0,-10}, {0,0,0}, {0,1,0}), 2.1};
+    const auto photos = capture::estimateViewCoverage(geometry, {{front, {}}, {front, {}}});
+    require(std::abs(photos.uncoveredFraction - .5) < 1e-8 &&
+            std::all_of(photos.patches.begin(), photos.patches.end(), [](const auto& patch) {
+                return patch.count == (patch.vertices[0][2] > 0 ? 2 : 0);
+            }), "each patch counts the camera views that see it through the viewport");
+    const auto scan = capture::estimateViewCoverage(geometry, {{front, back}});
+    require(scan.uncoveredFraction == 1, "a station cannot cover a point shadowed from its projector");
+    auto narrow = front;
+    narrow.parallelHalfHeight = .5;
+    const auto cropped = capture::estimateViewCoverage(geometry, {{narrow, {}}});
+    require(cropped.uncoveredFraction > .5 && cropped.uncoveredFraction < 1,
+            "the view boundary leaves partial coverage on a large triangle");
+}
+
+void verifyStepCapture(MainWindow& window, VTKViewer* mainView, const QTemporaryDir& temp)
+{
+    const auto path = temp.filePath("offset-part.step");
+    STEPControl_Writer writer;
+    const auto shape = BRepPrimAPI_MakeBox(gp_Pnt(40, 20, 10), 10, 8, 6).Shape();
+    require(writer.Transfer(shape, STEPControl_AsIs) == IFSelect_RetDone &&
+            writer.Write(QFile::encodeName(path).constData()) == IFSelect_RetDone, "create offset STEP fixture");
+    const auto* document = mainView->pointCloudDocument();
+    const auto source = document->sourcePath();
+    const auto revision = document->revision();
+    const auto originalShape = mainView->displayedBody();
+    auto* properties = window.findChild<PropertyPanel*>();
+    auto* panel = properties->capturePanel();
+    auto* dock = window.findChild<QDockWidget*>("propertyDock");
+    dock->hide();
+    action(window, "Capture STEP...")->trigger();
+    require(dock->isVisible() && panel->isVisible(), "Tools opens the existing Capture page and Properties dock");
+    auto* browse = panel->findChild<QPushButton*>("captureStepBrowseButton");
+    QTimer::singleShot(0, &window, [&] {
+        auto* picker = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+        if (!picker) return;
+        picker->setAttribute(Qt::WA_DontShowOnScreen);
+        picker->selectFile(path);
+        QMetaObject::invokeMethod(picker, "accept", Qt::QueuedConnection);
+    });
+    browse->click();
+    auto* preview = window.findChild<VTKViewer*>("stepCaptureViewport");
+    auto* tabs = window.findChild<QTabWidget*>("viewportTabs");
+    require(preview && tabs->currentWidget() == preview && preview->hasBody() && !preview->hasPointCloud(),
+            "the STEP model is shown by itself in the capture viewport");
+    const auto centered = preview->cameraParameters();
+    const double expected[] = {45, 24, 13};
+    require(sameVector(centered.target, expected), "STEP keeps its file placement for photo calibration");
+    panel->findChild<QSpinBox*>("capturePhotoWidth")->setValue(160);
+    panel->findChild<QSpinBox*>("capturePhotoHeight")->setValue(120);
+    require(properties->renderPanel()->outputWidth() == 160 && properties->renderPanel()->outputHeight() == 120,
+            "the existing render and capture pages share photo output dimensions");
+    const auto root = temp.filePath("step-photos");
+    panel->setBaseDirectory(root);
+    emit panel->baseDirectoryChanged(root);
+    auto* capture = window.findChild<CaptureController*>();
+    auto* photo = panel->findChild<QPushButton*>("capturePhotoButton");
+    auto* mode = panel->findChild<QComboBox*>("captureMode");
+    auto* structured = panel->findChild<QPushButton*>("scanMultipleButton");
+    auto* calculate = panel->findChild<QPushButton*>("captureCoverageButton");
+    auto* clear = panel->findChild<QPushButton*>("clearCaptureCoverageButton");
+    auto* coverage = panel->findChild<QLabel*>("captureCoverageStatus");
+    const auto calculateCoverage = [&] {
+        calculate->click();
+        QElapsedTimer timer;
+        timer.start();
+        while (!calculate->isEnabled() && timer.elapsed() < 15000) {
+            QApplication::processEvents();
+            QThread::msleep(5);
+        }
+        require(calculate->isEnabled() && clear->isEnabled(), qPrintable(coverage->text()));
+    };
+    require(photo->isVisible() && !structured->isVisible(), "spherical mode only shows photo controls");
+    calculateCoverage();
+    require(coverage->text().contains("62"), "spherical coverage uses the capture ring plan");
+    mode->setCurrentIndex(1);
+    require(!photo->isVisible() && structured->isVisible() && !clear->isEnabled(),
+            "structured mode shows its own controls and clears spherical coverage");
+    auto* stationCount = panel->findChild<QSpinBox*>("scanStationCount");
+    stationCount->setValue(1);
+    calculateCoverage();
+    require(coverage->text().contains("Views checked: 1") && coverage->text().contains("zero coverage"),
+            "one structured-light station leaves uncovered areas on the STEP box");
+    auto viewingOrbit = OrbitCamera::fromCamera(centered);
+    viewingOrbit.azimuthDeg += 90;
+    preview->applyCamera(OrbitCamera::toCamera(viewingOrbit, centered, false));
+    require(clear->isEnabled(), "orbiting the viewport keeps the coverage available for inspection");
+    preview->applyCamera(centered);
+    const auto heatmapPath = temp.filePath("step-coverage.png");
+    require(preview->captureViewport(heatmapPath), "capture the coverage overlay");
+    const QImage heatmap(heatmapPath);
+    bool hasRed = false;
+    for (int y = heatmap.height()/3; y < heatmap.height()*2/3 && !hasRed; ++y)
+        for (int x = heatmap.width()/3; x < heatmap.width()*2/3 && !hasRed; ++x) {
+            const auto color = heatmap.pixelColor(x, y);
+            hasRed = color.red() > 200 && color.red() > color.green() + 65 && color.red() > color.blue() + 65;
+        }
+    require(hasRed, "the coverage preview colors unseen STEP surface red");
+    stationCount->setValue(2);
+    require(!clear->isEnabled(), "changing the station count invalidates the overlay");
+    mode->setCurrentIndex(0);
+    require(sameVector(centered.position, preview->cameraParameters().position),
+            "coverage preview keeps the capture camera pose");
+    const auto screenshotRoot = qEnvironmentVariable("PARAMCAD_STEP_CAPTURE_PREVIEW_DIR");
+    const auto verify = [&](std::size_t first, std::size_t count, const QString& screenshot) {
+        require(capture->shots().size() == first + count, "capture publishes every successful photo");
+        const auto shot = capture->shots()[first];
+        const QDir group(QDir(root).filePath(shot.groupName));
+        const auto calibrated = multiview::loadCalibratedPhotos(group.filePath("manifest.json"), "m");
+        require(calibrated.size() == count && calibrated.front().camera.imageSize == QSize(160, 120),
+                "camera manifest and original photo dimensions load in the contour workflow");
+        require(std::abs(calibrated.front().camera.center.x - shot.camera.position[0]*.001) < 1e-8,
+                "STEP camera millimetres convert to point-cloud metres");
+        const QImage image(group.filePath(shot.imageName));
+        const auto center = image.pixelColor(80, 60);
+        const bool varying = center != image.pixelColor(5, 5);
+        require(varying, "capture shows the positioned part against the scene background");
+        if (!screenshotRoot.isEmpty() && !screenshot.isEmpty())
+            require(image.save(QDir(screenshotRoot).filePath(screenshot)), "save the verified capture example");
+        return center;
+    };
+    auto first = capture->shots().size();
+    photo->click();
+    const auto blue = verify(first, 1, "vtk.png");
+    require(blue.blue() > blue.red(), "VTK captures the blue preview surface");
+    first = capture->shots().size();
+    panel->findChild<QPushButton*>("captureOrbitButton")->click();
+    verify(first, 62, {});
+    require(tabs->currentWidget() == preview && sameVector(centered.position, preview->cameraParameters().position),
+            "spherical capture keeps the capture view active and restores its camera");
+    std::cout << "Verified VTK STEP capture, including the orbit." << std::endl;
+
+    if (qEnvironmentVariableIsSet("PARAMCAD_STEP_CAPTURE_MITSUBA")) {
+        auto* renderer = panel->findChild<QComboBox*>("scanRenderer");
+        renderer->setCurrentIndex(renderer->findData("mitsuba"));
+        panel->findChild<QSpinBox*>("scanSamples")->setValue(64);
+        const auto wait = [&] {
+            QElapsedTimer timer;
+            timer.start();
+            while (!photo->isEnabled() && timer.elapsed() < 120000) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+                QThread::msleep(10);
+            }
+            require(photo->isEnabled() && panel->findChild<QLabel*>("captureStatus")->text().contains("completed"),
+                    qPrintable(panel->findChild<QLabel*>("captureStatus")->text()));
+        };
+        first = capture->shots().size();
+        photo->click();
+        wait();
+        verify(first, 1, "mitsuba.png");
+        panel->findChild<QSpinBox*>("scanSamples")->setValue(1);
+        first = capture->shots().size();
+        panel->findChild<QPushButton*>("captureOrbitButton")->click();
+        wait();
+        verify(first, 62, {});
+        renderer->setCurrentIndex(renderer->findData("vtk"));
+        std::cout << "Verified Mitsuba STEP capture, including the orbit." << std::endl;
+    }
+    panel->findChild<QPushButton*>("captureMainSourceButton")->click();
+    QCoreApplication::processEvents();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    require(!window.findChild<VTKViewer*>("stepCaptureViewport") && mainView->hasPointCloud() &&
+            document->sourcePath() == source && document->revision() == revision &&
+            (originalShape.IsNull() ? mainView->displayedBody().IsNull() : mainView->displayedBody().IsSame(originalShape)),
+            "returning to the main view preserves its loaded cloud, analysis and CAD");
+    std::cout << "Returned to the main point-cloud view." << std::endl;
 }
 
 void chooseFile(MainWindow& window, QAction* command, const QString& path)
@@ -420,7 +617,7 @@ void testGuidedReconstruction(const QString& cloudPath)
     auto* task = window.findChild<CadReconstructionTask*>();
     auto* relations = window.findChild<PointCloudRelationsPanel*>();
     auto* assign = window.findChild<QAction*>("createPointCollectionAction");
-    auto* rebuild = window.findChild<QToolButton*>("rebuildCloudTemplatesButton");
+    auto* rebuild = window.findChild<QAction*>("cadWithoutProjectionAction");
     auto* status = window.findChild<QLabel*>("pointCloudRelationStatus");
     QString error;
     require(document->load(cloudPath, error), "load guided workflow fixture");
@@ -442,7 +639,7 @@ void testGuidedReconstruction(const QString& cloudPath)
     assign->trigger();
     require(created, "menu creates a manual collection through the template dialog");
     require(!task->isRunning() && model->features().empty(), "assigning a template waits for explicit CAD generation");
-    rebuild->click();
+    rebuild->trigger();
     waitForCad(window, true);
     const auto* region = document->selection().region(1);
     require(region && region->templateLocked && region->source == "manual" && !region->fitStale
@@ -455,7 +652,7 @@ void testGuidedReconstruction(const QString& cloudPath)
             "partial plane guides complete CAD and remaining points are analyzed");
     modeling::FeatureId authored = modeling::kInvalidFeatureId;
     require(model->addSketch({}, authored), "add independent authored history");
-    rebuild->click();
+    rebuild->trigger();
     waitForCad(window, true);
     require(model->features().size() == 2 && model->features()[0].id == authored
             && !model->features()[0].reconstructed && model->features()[1].reconstructed
@@ -464,7 +661,7 @@ void testGuidedReconstruction(const QString& cloudPath)
     const auto revision = model->revision();
     relations->editRegionRequested(1, "wrong sphere", "sphere");
     require(!task->isRunning() && model->revision() == revision, "editing a template does not start CAD generation");
-    rebuild->click();
+    rebuild->trigger();
     waitForCad(window);
     require(model->revision() == revision && status->text().contains("模板")
             && status->text().contains("失败"), "wrong template reports conflict without changing CAD");
@@ -472,7 +669,7 @@ void testGuidedReconstruction(const QString& cloudPath)
     relations->editRegionRequested(1, "obsolete sphere", "sphere");
     relations->editRegionRequested(1, "corrected plane", "plane");
     require(!task->isRunning() && model->revision() == revision, "rapid edits wait for a manual run");
-    rebuild->click();
+    rebuild->trigger();
     waitForCad(window, true);
     require(model->revision() > revision && model->features().size() == 2
             && document->selection().region(1)->geometry == "plane"
@@ -480,7 +677,7 @@ void testGuidedReconstruction(const QString& cloudPath)
             "explicit CAD generation uses latest template snapshot without duplicating generated features");
     // A complete cuboid can also be specified using a local observed face.
     relations->editRegionRequested(1, "cuboid patch", "cuboid");
-    rebuild->click();
+    rebuild->trigger();
     waitForCad(window, true);
     require(document->selection().region(1)->parameters.contains("size_x")
             && model->features().size() == 2, "cuboid template completes from whole-cloud observations");
@@ -491,7 +688,7 @@ void testGuidedReconstruction(const QString& cloudPath)
             && model->features().size() == 2,
             "one undo restores the prior template and fit without rebuilding CAD");
     relations->editRegionRequested(1, "cuboid patch", "cuboid");
-    rebuild->click();
+    rebuild->trigger();
     waitForCad(window, true);
 
     document->selectRegion(1);
@@ -519,7 +716,7 @@ void testGuidedReconstruction(const QString& cloudPath)
             "project round-trip preserves fitted cuboid, IDs, lock and generated feature provenance");
     model->adoptProject(std::move(restored->model));
     document->adoptProject(std::move(*restored->cloud));
-    rebuild->click(); waitForCad(window, true);
+    rebuild->trigger(); waitForCad(window, true);
     require(model->features().size() == 2 && std::abs(volume(model->bodyShape()) - 216) < 1e-5,
             "rebuilding a restored guided project replaces generated features without growth");
 
@@ -538,7 +735,7 @@ void testGuidedReconstruction(const QString& cloudPath)
             declined = true; box->button(QMessageBox::No)->click();
         }
     });
-    rebuild->click();
+    rebuild->trigger();
     require(declined && !task->isRunning() && model->revision() == beforeScale,
             "declining guided scale assumption preserves CAD and template");
     bool accepted = false;
@@ -547,7 +744,7 @@ void testGuidedReconstruction(const QString& cloudPath)
             accepted = true; box->button(QMessageBox::Yes)->click();
         }
     });
-    rebuild->click(); waitForCad(window, true);
+    rebuild->trigger(); waitForCad(window, true);
     require(accepted && model->revision() > beforeScale && model->features().size() == 2,
             "explicit guided scale confirmation completes whole reconstruction");
 }
@@ -582,6 +779,36 @@ void failedCadRetainsDetectedPlanes()
 }
 }
 
+void verifyExternalTriggerPage(MainWindow& window)
+{
+    auto* menu = window.findChild<QMenu*>("testsAndValidationMenu");
+    require(menu && menu->menuAction()->text() == QStringLiteral("Tests and Validation"),
+            "Tools exposes the validation submenu");
+    auto* action = window.findChild<QAction*>("sampleStepCloudsAction");
+    require(action && action->text() == QStringLiteral("Sample Point Clouds from STEP Models"),
+            "validation submenu exposes the external sampling trigger");
+    action->trigger();
+    QCoreApplication::processEvents();
+    auto* page = window.findChild<QWidget*>("externalTriggerPanel");
+    auto* script = window.findChild<QLineEdit*>("externalTriggerScript");
+    auto* directory = window.findChild<QLineEdit*>("externalTriggerParameterDirectory");
+    require(page && page->isVisible() && script && directory,
+            "external trigger page opens in the properties dock");
+
+    auto* buildDataset = window.findChild<QAction*>("buildBoundaryFittingDatasetAction");
+    require(buildDataset && menu->actions().contains(buildDataset)
+                && buildDataset->text() == QStringLiteral("Build Boundary Fitting Dataset"),
+            "validation submenu exposes the boundary dataset trigger");
+    buildDataset->trigger();
+    QCoreApplication::processEvents();
+    auto* boundaryPage = window.findChild<QWidget*>("boundaryFittingDatasetTriggerPanel");
+    require(boundaryPage && boundaryPage->isVisible() && !page->isVisible(),
+            "boundary dataset opens its own external trigger page");
+    action->trigger();
+    require(page->isVisible() && !boundaryPage->isVisible(),
+            "STEP sampling remains accessible after opening the boundary dataset page");
+}
+
 int main(int argc, char** argv)
 {
     QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
@@ -602,6 +829,7 @@ int main(int argc, char** argv)
         window.show();
         application.processEvents();
         verifyMainMenu(window);
+        verifyExternalTriggerPage(window);
 
         auto* viewer = window.findChild<VTKViewer*>();
         auto* model = window.findChild<ModelingController*>();
@@ -776,6 +1004,8 @@ int main(int argc, char** argv)
         require(viewer->hasPointCloud()
                 && console->toPlainText().contains("Point Cloud loaded: 100 points"), "reconstruction completion loads cloud and preserves automation log");
         waitForCad(window, true);
+        verifyCoverageOcclusion();
+        verifyStepCapture(window, viewer, temp);
 
         const QString cadCloudPath = temp.filePath("cad-box.ply");
         QFile cadCloud(cadCloudPath);
@@ -804,7 +1034,7 @@ int main(int argc, char** argv)
         auto shutdownWindow = std::make_unique<MainWindow>();
         auto* shutdownViewer = shutdownWindow->findChild<VTKViewer*>();
         require(shutdownViewer->pointCloudDocument()->load(cloudPath, error), "load shutdown fixture");
-        shutdownWindow->findChild<PointCloudRelationsPanel*>()->detectRequested();
+        shutdownWindow->findChild<QAction*>("analyzeCadSurfacesAction")->trigger();
         shutdownWindow.reset();
         std::cout << "Workspace interaction tests passed.\n";
         return 0;

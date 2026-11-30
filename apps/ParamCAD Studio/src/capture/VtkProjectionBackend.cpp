@@ -115,7 +115,9 @@ QJsonObject VtkProjectionBackend::capabilities() const {
             {"samples_per_pixel",1},{"random_seed",0},{"max_surface_bounces",1},
             {"pattern_filter","nearest Gray; linear phase"}};
 }
-QString VtkProjectionBackend::validate(const RenderJob& job) const {return job.validate();}
+QString VtkProjectionBackend::validate(const RenderJob& job) const {
+    return job.rgbPhotos ? QStringLiteral("RGB viewport photos use the client viewport") : job.validate();
+}
 void VtkProjectionBackend::cancel() {m_state->cancelled=true;}
 
 void VtkProjectionBackend::start(const RenderJob& job) {

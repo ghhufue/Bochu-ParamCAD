@@ -77,6 +77,62 @@ void cylinder(bool narrow) {
     require(narrow?accepted.empty():!accepted.empty(),narrow?"long shallow cylinder strip is rejected":"full radius-2 cylinder keeps valid support");
     if(!narrow)require(std::get<CylinderEvidence>(accepted.front()).supportPointIds.size()>=570,"anisotropic cylinder sampling retains its rings");
 }
+
+void disconnectedCylinderDefeatsTangentStrip()
+{
+    Fixture fixture;
+    CylinderEvidence cylinder;
+    cylinder.cylinder = {{0, 0, 0}, {0, 0, 1}, 100};
+    cylinder.confidence = .99;
+    PlaneEvidence strip, flat;
+    strip.plane = {{1, 0, 0}, -100};
+    flat.plane = {{0, 0, 1}, -450};
+    strip.confidence = flat.confidence = .99;
+    for (int band = 0; band < 2; ++band) {
+        for (int i = -40; i <= 40; ++i) {
+            const double angle = .025 * i;
+            for (int j = 0; j < 20; ++j) {
+                PointSample point;
+                point.position = {100 * std::cos(angle), 100 * std::sin(angle), double(200 * band + 2 * j)};
+                point.normal = modeling::Vec3{std::cos(angle), std::sin(angle), 0};
+                fixture.add(point, cylinder.supportPointIds);
+                if (std::abs(i) <= 3) strip.supportPointIds.push_back(cylinder.supportPointIds.back());
+            }
+        }
+    }
+    for (int i = 0; i < 20; ++i) {
+        for (int j = 0; j < 20; ++j) {
+            PointSample point;
+            point.position = {double(2 * i), double(2 * j), 450};
+            point.normal = modeling::Vec3{0, 0, 1};
+            fixture.add(point, flat.supportPointIds);
+        }
+    }
+    fixture.evidence = {strip, flat, cylinder};
+    const PointStore points(fixture.points);
+    SurfaceAnalysisOptions settings;
+    settings.connectivityDistance = 260;
+    settings.detection.plane.distanceThreshold = .5;
+    settings.detection.cylinder.distanceThreshold = .5;
+    SurfaceAnalysisResult analysis;
+    SurfaceOwnershipResult owned;
+    std::string error;
+    require(indexSurfaceEvidence(points, fixture.evidence, settings, analysis, error), error.c_str());
+    require(resolveSurfaceOwnership(points, analysis, {.5, 6, true}, owned, error), error.c_str());
+    int cylinders = 0, planes = 0;
+    for (const auto& surface : owned.surfaces) {
+        if (const auto* component = std::get_if<CylinderEvidence>(&surface)) {
+            ++cylinders;
+            require(component->axialMaximum - component->axialMinimum <= 38,
+                "each owned cylinder is bounded by its validated finite domain");
+            require(component->supportPointIds.size() > 1500, "cylinder retains the tangent-strip observations");
+        } else if (const auto* plane = std::get_if<PlaneEvidence>(&surface)) {
+            ++planes;
+            require(plane->plane.offset == -450, "the true plane survives curved ownership");
+        }
+    }
+    require(cylinders == 2 && planes == 1, "ownership publishes the two separated cylinders and the true plane");
+}
 void manualProtectionIsSurfaceTyped() {
     std::vector<PointSample> samples;
     SphereEvidence sphere;
@@ -389,4 +445,4 @@ void parallelMatchesSerial() {
         "cancelled verification publishes no partial state");
 }
 }
-int main(){try{densityAndModes();cylinder(false);cylinder(true);manualProtectionIsSurfaceTyped();spheres();recoversSphereFromPlaneFragments();cones();transactionAndSettings();heterogeneousReference();invalidRing();torusNeedsTwoResolvedDirections();footprintsKeepHolesAndStrips();repeatedPlaneSamplingPreservesOpenings();irregularPlaneSamplingDoesNotInventSupport();revalidationRetainsFullResolutionSurfaceIndex();disconnectedDomainMembership();parallelMatchesSerial();std::cout<<"surface_support_validation_test passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+int main(){try{densityAndModes();cylinder(false);cylinder(true);disconnectedCylinderDefeatsTangentStrip();manualProtectionIsSurfaceTyped();spheres();recoversSphereFromPlaneFragments();cones();transactionAndSettings();heterogeneousReference();invalidRing();torusNeedsTwoResolvedDirections();footprintsKeepHolesAndStrips();repeatedPlaneSamplingPreservesOpenings();irregularPlaneSamplingDoesNotInventSupport();revalidationRetainsFullResolutionSurfaceIndex();disconnectedDomainMembership();parallelMatchesSerial();std::cout<<"surface_support_validation_test passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

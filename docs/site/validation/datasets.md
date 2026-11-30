@@ -40,7 +40,41 @@
 
 **虚拟拍摄。** `run_performance_validation.py` 先复制模型、纹理和 `case.json` 快照并记录 SHA-256，再执行拍摄；相机必须全部对准原点，轨道半径一致，视角集合严格匹配 5 个仰角环带 × 12 个方位角，另加顶视与底视，共 62 张 1920 × 1080 图像。
 
-**真值使用时机。** STEP 采样和性能验证都在检测结束后才读取参考清单或源 STEP。报告的 `source_model_read=false`、`topology_correspondence_used=false`、`reference_labels_used=false` 用于声明这一点。实拍点云的人工审核结论保存在 `decisions.json` 与 `fit_test_set.json`，只收录人工判定“正确”的点云。
+**真值使用时机。** STEP 用作采样或虚拟拍摄的输入。检测与重建阶段使用生成的观测，参考清单或源模型在检测后用于比对。报告的 `source_model_read=false`、`topology_correspondence_used=false`、`reference_labels_used=false` 记录识别阶段是否用到真值。实拍点云的人工审核结论保存在 `decisions.json` 与 `fit_test_set.json`。
+
+## 客户端外部触发面板
+
+**工具 → 测试与验证 → 从 STEP 模型采样点云** 打开属性面板中的外部触发页。客户端不再包含采样算法，只保存两个设置：触发脚本位置和参数目录。参数目录中的 `*.json` 定义驱动面板动态生成控件，因此新增或删除参数不需要修改客户端；参数值本身不持久化。
+
+选择待采样的 STEP 文件，填写名义间距或面密度其中一项。两项都留空时使用 0.5 mm，即 4 点/mm²。可指定采样种子、额外采样拓扑边或加入 XYZ 高斯位置噪声。输出目录须为新建或空目录，留空时自动写入 `validation/results/step_sampling/runs/<时间戳>/`。输出包含毫米单位的 `cloud.ply`、`cloud.json` 和逐面参考 `reference.json`。设置正的噪声标准差时另写 `cloud-noisy.ply` 及其元数据。脚本需要已经构建的 `cad_reconstruction_validation`，可在「Native sampler」指定其路径。
+
+触发脚本和参数目录的映射维护在 `apps/ParamCAD Studio/config/external_triggers.json`。`triggers` 中以功能 ID（当前为 `sampleStepClouds`）为键；同时提供 `script` 和 `parameterDirectory` 时，面板折叠手动输入并直接使用配置路径。路径可以是绝对路径，或相对仓库根目录、配置目录、可执行文件目录的路径，按存在性依次解析。配置缺失或路径不存在时，面板显示手动输入框。
+
+```json
+{
+  "triggers": {
+    "sampleStepClouds": {
+      "script": "validation/tests/utils/step_sampling.py",
+      "parameterDirectory": "validation/tests/utils/step_sampling_parameters"
+    }
+  }
+}
+```
+
+参数目录中的 JSON 可以是参数数组，也可以是包含 `parameters` 数组的对象。`type` 可取 `bool`、`int`、`double`、`string`、`enum`（或 `choice`）和 `path`。路径的 `mode` 可选 `file`（默认）或 `directory`。
+
+```json
+{
+  "parameters": [
+    {"key": "model", "label": "STEP model", "type": "path", "pass": "positional"},
+    {"key": "spacing", "label": "Nominal spacing", "type": "double",
+     "default": 0, "minimum": 0, "omitValue": 0, "decimals": 4, "suffix": " mm"},
+    {"key": "output", "label": "Output directory", "type": "path", "mode": "directory", "omitValue": ""}
+  ]
+}
+```
+
+触发器按定义顺序传参。普通参数用 `--key value`，可用 `argument` 覆盖参数名。`pass: "positional"` 只传入值，值等于 `omitValue` 时省略普通参数。布尔参数默认在启用时追加 `--key`，设 `pass: "value"` 时传 `--key true|false`。脚本支持 `.exe`、`.py`、`.ps1`、`.bat` 和 `.cmd`，工作目录为脚本所在目录，输出及错误显示在面板日志中。
 
 ## 指标、容差与报告位置
 

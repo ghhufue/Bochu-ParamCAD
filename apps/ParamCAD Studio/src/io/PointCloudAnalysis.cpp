@@ -269,13 +269,18 @@ PointCloudAnalysisResult analysePointCloud(const PlyCloud& cloud,
                 });
             }
             const reconstruction::SurfaceSupportDecision* dominant=nullptr;
+            const auto validatedPatch=j<ownership.validatedPatchIds.size()?ownership.validatedPatchIds[j]:0;
             for(const auto& d:finalReport.decisions)
-                if(d.proposalId==proposalId && d.verdict==reconstruction::SupportVerdict::Accepted && (!dominant || d.area>dominant->area))dominant=&d;
+                if(d.proposalId==proposalId && d.verdict==reconstruction::SupportVerdict::Accepted &&
+                    (!validatedPatch || d.patchId==validatedPatch) && (!dominant || d.area>dominant->area))dominant=&d;
             if(dominant) {
                 const auto& d=*dominant;
                 region.supportValidation["proposal_id"]=qint64(d.proposalId);region.supportValidation["patch_id"]=qint64(d.patchId);
                 region.supportValidation["density_ratio"]=d.densityRatio;
                 region.supportValidation["density_evaluated"]=d.densityEvaluated;
+                // Published face area keeps the collection list sortable without
+                // re-running the support analysis on the UI thread.
+                region.supportValidation["area"]=d.area;
                 region.supportValidation["solid_angle_sr"]=d.solidAngle;
                 region.supportValidation["minor_span_deg"]=d.minorSpanRadians*180/std::acos(-1.);
                 region.supportValidation["angular_span_deg"]=d.angularSpanRadians*180/std::acos(-1.);

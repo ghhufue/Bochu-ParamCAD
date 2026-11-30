@@ -1,4 +1,5 @@
 #include "ui/viewport/VTKViewer.h"
+#include "capture/QualityEvaluation.h"
 #include <vtkMath.h>
 #include <cstdint>
 #include <map>
@@ -81,6 +82,70 @@ capture::Geometry VTKViewer::captureGeometry() const
         result.triangles.push_back({a,b,c});
     }
     return result;
+}
+
+void VTKViewer::setCaptureCoverage(const capture::ViewCoverage& coverage)
+{
+    clearCaptureCoverage();
+    if (coverage.patches.empty()) return;
+
+    vtkNew<vtkPoints> points;
+    points->SetDataTypeToDouble();
+    points->Reserve(static_cast<vtkIdType>(coverage.patches.size()) * 3);
+    vtkNew<vtkCellArray> cells;
+    vtkNew<vtkUnsignedCharArray> colors;
+    colors->SetNumberOfComponents(3);
+    for (const auto& patch : coverage.patches) {
+        vtkIdType ids[3];
+        for (int i = 0; i < 3; ++i) ids[i] = points->InsertNextPoint(patch.vertices[i].data());
+        cells->InsertNextCell(3, ids);
+        const auto color = capture::coverageColor(patch.count, coverage.stationCount);
+        const unsigned char rgb[]{static_cast<unsigned char>(color.red()),
+                                  static_cast<unsigned char>(color.green()),
+                                  static_cast<unsigned char>(color.blue())};
+        colors->InsertNextTypedTuple(rgb);
+    }
+    vtkNew<vtkPolyData> mesh;
+    mesh->SetPoints(points);
+    mesh->SetPolys(cells);
+    mesh->GetCellData()->SetScalars(colors);
+    vtkNew<vtkPolyDataMapper> mapper;
+    mapper->SetInputData(mesh);
+    mapper->SetScalarModeToUseCellData();
+    mapper->SetColorModeToDirectScalars();
+    m_captureCoverageActor = vtkSmartPointer<vtkActor>::New();
+    m_captureCoverageActor->SetMapper(mapper);
+    m_captureCoverageActor->GetProperty()->LightingOff();
+    m_captureCoverageActor->PickableOff();
+    setCaptureCoverageVisible(true);
+    renderNow();
+}
+
+void VTKViewer::clearCaptureCoverage()
+{
+    if (!m_captureCoverageActor) return;
+    setCaptureCoverageVisible(false);
+    m_captureCoverageActor = nullptr;
+    requestRender();
+}
+
+void VTKViewer::setCaptureCoverageVisible(bool visible)
+{
+    if (!m_captureCoverageActor) return;
+    const std::array<vtkActor*, 3> bodyActors{m_bodyActor.surfaceActor(), m_bodyActor.edgeActor(),
+                                            m_bodyActor.highlightActor()};
+    for (auto* actor : bodyActors) {
+        if (visible) m_renderer->RemoveActor(actor);
+        else m_renderer->AddActor(actor);
+    }
+    if (visible) m_renderer->AddActor(m_captureCoverageActor);
+    else m_renderer->RemoveActor(m_captureCoverageActor);
+}
+
+void VTKViewer::resizeEvent(QResizeEvent* event)
+{
+    QVTKOpenGLNativeWidget::resizeEvent(event);
+    emit captureViewportResized();
 }
 
 namespace {
@@ -405,7 +470,8 @@ void VTKViewer::renderFrame(bool interacting)
     if (!renderingActive()) return;
     // The preview light rides on the camera, so its pose and shadow map are
     // refreshed from the pose the frame is about to be drawn with.
-    if (!m_boundaryInspectionRenderer)
+    if (!m_boundaryInspectionRenderer &&
+        (!m_captureCoverageActor || m_renderer->HasViewProp(m_bodyActor.surfaceActor())))
         m_bodyActor.updateMaterialPreview(m_renderer->GetActiveCamera(), interacting);
     m_interactionFrameRendered = interacting;
     m_renderWindow->Render();
@@ -1002,6 +1068,7 @@ bool VTKViewer::captureImage(const QString& filePath, int width, int height)
         return false;
     }
     closeBoundaryInspection();
+    setCaptureCoverageVisible(false);
 
     // A photo is of the model. The datum planes, the corner orientation marker
     // and the face highlight are editing aids, so they are taken out of the frame
@@ -1050,6 +1117,7 @@ bool VTKViewer::captureImage(const QString& filePath, int width, int height)
     if (m_orientationWidget) {
         m_orientationWidget->SetEnabled(1);
     }
+    setCaptureCoverageVisible(true);
     renderNow();
 
     return written;
@@ -1371,6 +1439,7 @@ void VTKViewer::setObjectTransform(double px, double py, double pz,
     m_sketchActor.actor()->SetUserMatrix(m_bodyActor.surfaceActor()->GetMatrix());
     m_sketchActor.draftActor()->SetUserMatrix(m_bodyActor.surfaceActor()->GetMatrix());
     m_renderer->ResetCameraClippingRange();
+    emit objectTransformChanged();
     renderNow();
 }
 
