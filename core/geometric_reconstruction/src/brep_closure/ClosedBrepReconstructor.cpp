@@ -496,7 +496,8 @@ bool reconstructClosedBrep(const PointStore& points, const SurfaceAnalysisResult
             attempt.holeToolCount = cutters.holeTools.size();
             attempt.cuttingFaceEvidence.reserve(cutters.faces.size());
             for (const auto& cutter : cutters.faces) {
-                attempt.cuttingFaceEvidence.push_back({cutter.kind, cutter.patchId, 0, 0, cutter.mergedPatchId});
+                attempt.cuttingFaceEvidence.push_back({cutter.kind, cutter.patchId, 0, 0, cutter.mergedPatchId,
+                    !cutter.contourShape.IsNull() && cutter.shape.IsSame(cutter.contourShape)});
                 if (inspection) attempt.cuttingFaces.push_back(cutter.shape);
             }
             if (inspection) attempt.holeTools = cutters.holeTools;
@@ -540,13 +541,42 @@ bool reconstructClosedBrep(const PointStore& points, const SurfaceAnalysisResult
             double lastFuzzy = 0;
             bool triedLocalRepair = false;
             bool triedTangentRepair = false;
+            std::optional<CuttingGeometry> contourGeometry;
+            if (std::any_of(geometry.faces.begin(), geometry.faces.end(),
+                    [](const auto& face) { return !face.contourShape.IsNull(); })) {
+                contourGeometry = geometry;
+                for (auto& face : contourGeometry->faces)
+                    if (!face.contourShape.IsNull()) face.shape = face.contourShape;
+            }
             for (const double multiplier : {1.0, 5.0, 10.0}) {
                 if (cancelled && cancelled()) return false;
                 const double fuzzy = std::clamp(multiplier * base, Precision::Confusion(), fuzzyLimit);
                 if (fuzzy == lastFuzzy) break;
                 lastFuzzy = fuzzy;
-                auto attempt = prepareAttempt(geometry, fuzzy);
-                auto solid = runAttempt(geometry, *attempt);
+                std::shared_ptr<BrepInspectionAttempt> attempt;
+                TopoDS_Solid solid;
+                if (contourGeometry) {
+                    auto trial = prepareAttempt(*contourGeometry, fuzzy);
+                    solid = runAttempt(*contourGeometry, *trial);
+                    if (cancelled && cancelled()) return false;
+                    const bool contoursFormedCells = std::all_of(trial->cuttingFaceEvidence.begin(),
+                        trial->cuttingFaceEvidence.end(),
+                        [](const auto& face) { return !face.trimmedToObservedContour || face.sharedFaceCount > 0; });
+                    if (!solid.IsNull() && contoursFormedCells) {
+                        output.diagnostics.push_back("Partitioned with cutters trimmed to observed planar contours");
+                        geometry = std::move(*contourGeometry);
+                        attempt = std::move(trial);
+                    } else {
+                        if (!solid.IsNull()) trial->error = "Observed contour cutters did not form shared cell faces";
+                        noteFailure(*trial);
+                        output.diagnostics.push_back("Retrying with the original planar cutters");
+                    }
+                    contourGeometry.reset();
+                }
+                if (!attempt) {
+                    attempt = prepareAttempt(geometry, fuzzy);
+                    solid = runAttempt(geometry, *attempt);
+                }
                 if (cancelled && cancelled()) return false;
                 if (solid.IsNull()) noteFailure(*attempt);
 

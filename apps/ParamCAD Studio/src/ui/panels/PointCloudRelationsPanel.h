@@ -54,6 +54,7 @@ public:
 signals:
     void showAllBoundariesChanged(bool enabled);
     void automaticSurfaceDisplayChanged(bool enabled);
+    void confidenceCutoffApplied(double threshold);
     void regionSurfaceDisplayRequested(int region, bool enabled);
     void boundaryInspectionRequested(int region);
     void photoDetectionRequested();

@@ -30,6 +30,7 @@ struct BrepClosureOptions {
     double maxAllowedP95Multiplier = 4.0;
     bool collectInspection = false;
     std::vector<BrepPlanarBoundary> planarBoundaries;
+    bool useObservedContourCutters = true;
 };
 
 struct BrepThinCellEvidence {
@@ -66,6 +67,7 @@ struct BrepCuttingFace {
     std::size_t solidFaceCount = 0;
     std::size_t sharedFaceCount = 0;
     std::optional<PatchId> mergedPatchId;
+    bool trimmedToObservedContour = false;
 };
 
 struct BrepSharedFace {

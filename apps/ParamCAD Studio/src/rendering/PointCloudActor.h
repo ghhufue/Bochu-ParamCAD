@@ -34,6 +34,7 @@ public:
     void setPointMask(const std::vector<unsigned char>& deleted);
     void setAutomaticSurfaceDisplay(bool enabled);
     void setRegionSurfaceDisplay(int region, bool enabled);
+    void setSurfaceConfidenceCutoff(double cutoff);
     std::set<int> availableSurfaceRegions() const;
     std::set<int> displayedSurfaceRegions() const;
     const PointCloudSurfaceMesh* surfaceMesh(int region) const;
@@ -77,6 +78,7 @@ private:
     std::vector<unsigned char> m_surfacePointMask;
     const PointCloudSelection* m_surfaceSelection = nullptr;
     quint64 m_surfaceRevision = 0;
+    double m_surfaceConfidenceCutoff = 0.0;
     bool m_automaticSurfaces = true;
     bool m_showAnnotations = false;
     const PointCloudSelection* m_annotationSelection = nullptr;

@@ -385,6 +385,10 @@ std::set<int> PointCloudActor::displayedSurfaceRegions() const
     std::set<int> result;
     if (!m_showAnnotations) return result;
     for (const auto& entry : m_surfaceMeshes) {
+        if (m_surfaceConfidenceCutoff > 0 && m_surfaceSelection) {
+            const auto* region = m_surfaceSelection->region(entry.first);
+            if (region && region->confidence < m_surfaceConfidenceCutoff) continue;
+        }
         const auto override = m_surfaceOverrides.find(entry.first);
         if (override == m_surfaceOverrides.end() ? m_automaticSurfaces : override->second) result.insert(entry.first);
     }
@@ -401,6 +405,14 @@ void PointCloudActor::setRegionSurfaceDisplay(int region, bool enabled)
 {
     if (!m_surfaceMeshes.count(region)) return;
     m_surfaceOverrides[region] = enabled;
+    applySurfaceDisplay();
+}
+
+void PointCloudActor::setSurfaceConfidenceCutoff(double cutoff)
+{
+    cutoff = std::clamp(cutoff, 0.0, 1.0);
+    if (cutoff == m_surfaceConfidenceCutoff) return;
+    m_surfaceConfidenceCutoff = cutoff;
     applySurfaceDisplay();
 }
 

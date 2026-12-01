@@ -64,6 +64,7 @@ public:
     const PointCloudSurfaceMesh* pointCloudSurfaceMesh(int region) const { return m_pointCloudActor.surfaceMesh(region); }
     void setAutomaticPointCloudSurfaces(bool enabled);
     void setPointCloudRegionSurface(int region, bool enabled);
+    void setPointCloudSurfaceConfidenceCutoff(double cutoff);
     void refreshPointCloudSurfaceSettings();
     std::optional<BoundaryInspectionCounts> inspectPointCloudBoundary(int region, PointCloudContourInput* input = nullptr);
     void setBoundaryInspectionLayers(bool points, bool surface, bool outerRings, bool innerRings);

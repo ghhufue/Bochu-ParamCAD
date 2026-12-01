@@ -1341,6 +1341,12 @@ void VTKViewer::setPointCloudRegionSurface(int region, bool enabled)
     refreshPointCloudSelection();
 }
 
+void VTKViewer::setPointCloudSurfaceConfidenceCutoff(double cutoff)
+{
+    m_pointCloudActor.setSurfaceConfidenceCutoff(cutoff);
+    refreshPointCloudSelection();
+}
+
 void VTKViewer::setPointCloudPointSize(double size)
 {
     m_pointCloudActor.setPointSize(size);

@@ -415,6 +415,70 @@ void verifyConfirmedContours() {
         "A single confirmed opening retains free-edge evidence without inventing a hole depth");
 }
 
+void verifyObservedContourCutters() {
+    BrepClosureOptions unusedConfirmed, options;
+    options.collectInspection = true;
+    // Give the original rectangular cutters room to enclose an extra corner cell.
+    options.planeMarginFraction = .35;
+    auto baselineOptions = options;
+    baselineOptions.useObservedContourCutters = false;
+    const auto fixture = contourPrism({{0, 0}, {20, 0}, {20, 12}, {16, 12}, {16, 16}, {0, 16}}, 8,
+                                      unusedConfirmed);
+    const auto baseline = run(fixture, baselineOptions);
+    const auto trimmed = run(fixture, options);
+    const auto& partition = *trimmed.attempts.at(trimmed.preferredAttempt - 1);
+    require(std::any_of(partition.cuttingFaceEvidence.begin(), partition.cuttingFaceEvidence.end(), [](const auto& face) {
+        return face.trimmedToObservedContour && face.sharedFaceCount > 0;
+    }), "Automatically fitted notch contours generate shared cell faces");
+    compareVolume(trimmed, 2432, 1e-7);
+    require(trimmed.quality.subSolidCount < baseline.quality.subSolidCount,
+        "The bounded notch cutters avoid cutting an extra cell in the empty corner");
+    require(BRepClass3d_SolidClassifier(trimmed.solid, gp_Pnt(19, 15, 4), 1e-6).State() == TopAbs_OUT,
+        "The notch remains empty");
+
+    BrepClosureOptions gapContours;
+    auto gap = contourPrism({{0, 0}, {20, 0}, {20, 16}, {0, 16}}, 8, gapContours);
+    setRecessOpening(gap, gapContours, {}, [](Vec3 p) { return p.x > 16 && p.y > 12; });
+    const auto filled = run(gap, options);
+    compareVolume(filled, 2560, 1e-7);
+    require(std::none_of(filled.attempts.begin(), filled.attempts.end(), [](const auto& attempt) {
+        return std::any_of(attempt->cuttingFaceEvidence.begin(), attempt->cuttingFaceEvidence.end(),
+            [](const auto& face) { return face.trimmedToObservedContour; });
+    }), "A similar gap without supported side walls does not become a notch cutter");
+
+    auto open = fixture;
+    open.analysis.patches.erase(open.analysis.patches.begin());
+    const PointStore points(std::move(open.samples));
+    open.analysis.pointFingerprint = pointStoreFingerprint(points);
+    open.analysis.unit = points.unit();
+    open.analysis.options.detection.plane.distanceThreshold = .12;
+    ClosedBrepResult unfinished;
+    std::string error;
+    require(!reconstructClosedBrep(points, open.analysis, options, unfinished, error),
+        "Localized cutters cannot close the prism with no bottom surface");
+    const auto hasTrimmedCutter = [](const auto& attempt) {
+        return std::any_of(attempt->cuttingFaceEvidence.begin(), attempt->cuttingFaceEvidence.end(),
+            [](const auto& face) { return face.trimmedToObservedContour; });
+    };
+    require(unfinished.attempts.size() >= 2 && hasTrimmedCutter(unfinished.attempts.front()) &&
+        !hasTrimmedCutter(unfinished.attempts[1]) && !unfinished.attempts.front()->error.empty(),
+        "A failed contour partition retries the original planar cutters");
+
+    options.separateRegularHoles = false;
+    const auto drilled = run(block(0), options);
+    compareVolume(drilled, 2560 - 72 * pi, 1e-6);
+    const auto& holePartition = *drilled.attempts.at(drilled.preferredAttempt - 1);
+    bool usedHoleRing = false;
+    for (std::size_t i = 0; i < holePartition.cuttingFaceEvidence.size(); ++i) {
+        const auto& face = holePartition.cuttingFaceEvidence[i];
+        if (!face.trimmedToObservedContour || !face.sharedFaceCount) continue;
+        TopExp_Explorer wires(holePartition.cuttingFaces[i], TopAbs_WIRE);
+        if (wires.More()) wires.Next();
+        usedHoleRing |= wires.More();
+    }
+    require(usedHoleRing, "An observed round rim and matching cylindrical wall trim a partition cap");
+}
+
 void regularizeMoreThanTwelveSurfaces() {
     Fixture fixture;
     for (int i = 0; i < 18; ++i) {
@@ -580,6 +644,7 @@ int main() {
         verifyInspection();
         verifyConfirmedContours();
         verifyPairedContourEdges();
+        verifyObservedContourCutters();
         const auto rectangular = run(block(-1, false));
         require(!rectangular.inspection, "Inspection is opt-in");
         require(!rectangular.attempts.empty() && rectangular.attempts.front()->cuttingFaces.empty() &&

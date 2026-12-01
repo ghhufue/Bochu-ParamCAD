@@ -44,6 +44,7 @@ struct CuttingGeometry {
         std::optional<PatchId> patchId;
         std::optional<PatchId> mergedPatchId;
         std::shared_ptr<const ContourMembership> contour;
+        TopoDS_Face contourShape;
     };
     std::vector<Face> faces;
     std::vector<TopoDS_Shape> holeTools;

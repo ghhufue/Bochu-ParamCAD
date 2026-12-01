@@ -2,6 +2,7 @@
 
 #include "reconstruction/surface/SurfaceFootprint.h"
 #include <contour_fitting/ContourParameterization.h>
+#include <modeling/SketchValidation.h>
 
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepPrimAPI_MakeCone.hxx>
@@ -100,19 +101,36 @@ bool contains(const contour_fitting::FittedRing& ring, contour_fitting::Point2D 
     return inside;
 }
 
-std::shared_ptr<const ContourMembership> fitPlaneContour(const PlaneEvidence& evidence, const SurfacePatch& patch,
+using contour_fitting::Point2D;
+
+struct PlanarContour {
+    modeling::Plane3d plane;
+    std::vector<contour_fitting::FittedContour> regions;
+
+    Point2D project(Vec3 position) const {
+        const auto p = subtract(position, plane.origin);
+        return {dot(p, plane.xDirection), dot(p, cross(plane.normal, plane.xDirection))};
+    }
+
+    bool includes(Vec3 position) const {
+        const auto p = project(position);
+        return std::any_of(regions.begin(), regions.end(), [&](const auto& region) {
+            return contains(region.outer, p) && std::none_of(region.holes.begin(), region.holes.end(),
+                [p](const auto& hole) { return contains(hole, p); });
+        });
+    }
+};
+
+std::optional<PlanarContour> fitPlaneContour(const PlaneEvidence& evidence, const SurfacePatch& patch,
     const PointIndex& samples, const SurfaceMeshingSettings& settings, double tolerance,
     const std::function<bool()>& cancelled) {
-    const auto origin = samples.at(patch.supportPointIds.front())->position;
-    const auto [x, y] = frame(evidence.plane.normal);
-    const auto project = [origin, x, y](Vec3 point) -> contour_fitting::Point2D {
-        const auto p = subtract(point, origin);
-        return {dot(p, x), dot(p, y)};
-    };
+    const auto n = evidence.plane.normal;
+    const auto first = samples.at(patch.supportPointIds.front())->position;
+    PlanarContour contour{{subtract(first, scale(n, dot(n, first) + evidence.plane.offset)), n, frame(n).first}, {}};
     std::vector<PlanarSurfaceSample> projected;
     projected.reserve(patch.supportPointIds.size());
     for (const auto id : patch.supportPointIds) {
-        const auto p = project(samples.at(id)->position);
+        const auto p = contour.project(samples.at(id)->position);
         projected.push_back({{p.x, p.y}, id});
     }
     const auto footprint = buildPlanarSurfaceFootprint(projected, settings);
@@ -132,21 +150,159 @@ std::shared_ptr<const ContourMembership> fitPlaneContour(const PlaneEvidence& ev
     };
     std::vector<contour_fitting::Contour> contours;
     for (const auto& indices : contour_fitting::extractTriangleContours(vertices, triangles)) {
-        auto& contour = contours.emplace_back(contour_fitting::Contour{ring(indices.outer), {}});
-        for (const auto& hole : indices.holes) contour.holes.push_back(ring(hole));
+        auto& region = contours.emplace_back(contour_fitting::Contour{ring(indices.outer), {}});
+        for (const auto& hole : indices.holes) region.holes.push_back(ring(hole));
     }
     if (contours.empty()) return {};
     // Use the same constrained line/circle fit as contour inspection. The fit
     // must preserve all outer rings and holes before it can weigh wall support.
     auto fit = contour_fitting::parameterizeContours(contours, {tolerance, 256, true}, cancelled);
     if (fit.failure != contour_fitting::FitFailure::None || fit.contours.empty()) return {};
-    return std::make_shared<const ContourMembership>([project, contours = std::move(fit.contours)](Vec3 point) {
-        const auto p = project(point);
-        return std::any_of(contours.begin(), contours.end(), [&](const auto& contour) {
-            return contains(contour.outer, p) && std::none_of(contour.holes.begin(), contour.holes.end(),
-                [p](const auto& hole) { return contains(hole, p); });
-        });
-    });
+    contour.regions = std::move(fit.contours);
+    return contour;
+}
+
+struct ContourSide {
+    Point2D inward;
+    double offset;
+    Point2D start, end;
+};
+
+std::optional<ContourSide> supportedContourSide(const PlanarContour& contour, Point2D start, Point2D end,
+    const SurfacePatch& patch, const std::vector<const SurfacePatch*>& planes,
+    const SurfaceAnalysisResult& analysis, const PointIndex& samples, double reach) {
+    const auto& frame = contour.plane;
+    const auto y = cross(frame.normal, frame.xDirection);
+    const Point2D edge{end.x - start.x, end.y - start.y};
+    const double edgeLength = std::hypot(edge.x, edge.y);
+    if (edgeLength <= Precision::Confusion()) return {};
+    const Point2D tangent{edge.x / edgeLength, edge.y / edgeLength};
+    std::optional<ContourSide> best;
+    double bestError = reach;
+    for (const auto* neighbor : planes) {
+        if (neighbor == &patch) continue;
+        const auto& plane = std::get<PlaneEvidence>(analysis.surfaces[neighbor->surfaceId - 1]).plane;
+        const Point2D projected{dot(plane.normal, frame.xDirection), dot(plane.normal, y)};
+        const double magnitude = std::hypot(projected.x, projected.y);
+        if (magnitude < .15) continue;
+        const double sign = projected.y * tangent.x - projected.x * tangent.y < 0 ? -1. : 1.;
+        const Point2D inward{sign * projected.x / magnitude, sign * projected.y / magnitude};
+        if (std::abs(inward.x * tangent.x + inward.y * tangent.y) > .25) continue;
+        const double offset = -sign * (dot(plane.normal, frame.origin) + plane.offset) / magnitude;
+        const double error = std::max(std::abs(inward.x * start.x + inward.y * start.y - offset),
+                                      std::abs(inward.x * end.x + inward.y * end.y - offset));
+        if (error >= bestError) continue;
+
+        double low = INFINITY, high = -INFINITY;
+        bool middle = false;
+        for (const auto id : neighbor->supportPointIds) {
+            const auto position = samples.at(id)->position;
+            if (std::abs(dot(subtract(position, frame.origin), frame.normal)) > reach) continue;
+            const auto p = contour.project(position);
+            const double along = (p.x - start.x) * tangent.x + (p.y - start.y) * tangent.y;
+            if (along < -reach || along > edgeLength + reach) continue;
+            low = std::min(low, along);
+            high = std::max(high, along);
+            middle |= along >= edgeLength / 3 && along <= 2 * edgeLength / 3;
+        }
+        const double endReach = std::min(reach, .25 * edgeLength);
+        if (low > endReach || high < edgeLength - endReach || (!middle && edgeLength > 2 * reach))
+            continue;
+        best = ContourSide{inward, offset, start, end};
+        bestError = error;
+    }
+    return best;
+}
+
+std::vector<Point2D> snappedOutline(const PlanarContour& contour, const SurfacePatch& patch,
+    const std::vector<const SurfacePatch*>& planes, const SurfaceAnalysisResult& analysis,
+    const PointIndex& samples, double reach, double overlap, const std::function<bool()>& cancelled) {
+    const auto& ring = contour.regions.front().outer;
+    if (ring.circle || !ring.arcs.empty()) return {};
+    std::vector<ContourSide> sides;
+    for (std::size_t i = 0; i < ring.polyline.size(); ++i) {
+        if (cancelled && cancelled()) return {};
+        const auto start = ring.polyline[i], end = ring.polyline[(i + 1) % ring.polyline.size()];
+        const auto side = supportedContourSide(contour, start, end, patch, planes, analysis, samples, reach);
+        if (side) sides.push_back(*side);
+        // The triangulated footprint can chamfer a sharp corner by several samples.
+        else if (std::hypot(end.x - start.x, end.y - start.y) > 2 * reach) return {};
+    }
+    if (sides.size() < 3) return {};
+    std::vector<Point2D> outline;
+    for (std::size_t i = 0; i < sides.size(); ++i) {
+        const auto& before = sides[(i + sides.size() - 1) % sides.size()];
+        const auto& after = sides[i];
+        const auto a = before.inward, b = after.inward;
+        const double det = a.x * b.y - a.y * b.x;
+        if (std::abs(det) < .05) return {};
+        const double u = before.offset - overlap, v = after.offset - overlap;
+        const Point2D corner{(u * b.y - a.y * v) / det, (a.x * v - u * b.x) / det};
+        if (std::hypot(corner.x - before.end.x, corner.y - before.end.y) > 2 * reach ||
+            std::hypot(corner.x - after.start.x, corner.y - after.start.y) > 2 * reach)
+            return {};
+        outline.push_back(corner);
+    }
+    return outline;
+}
+
+std::optional<modeling::Circle2D> supportedContourHole(const PlanarContour& contour,
+    const contour_fitting::FittedRing& ring, const std::vector<const Revolution*>& walls, double reach, double overlap) {
+    const auto& frame = contour.plane;
+    std::optional<modeling::Circle2D> match;
+    double bestError = reach;
+    for (const auto* wall : walls) {
+        const double alignment = dot(wall->axis, frame.normal);
+        if (wall->angle != 0 || !wall->fullCircle || wall->signedSupport > .25 ||
+            std::abs(alignment) < 1 - 1e-7 || wall->radius <= reach) continue;
+        const double height = dot(subtract(frame.origin, wall->origin), frame.normal) / alignment;
+        if (std::min(std::abs(height - wall->low), std::abs(height - wall->high)) > reach) continue;
+        const auto center = contour.project(add(wall->origin, scale(wall->axis, height)));
+        double error = 0;
+        if (ring.circle) {
+            const auto& circle = *ring.circle;
+            error = std::hypot(center.x - circle.center.x, center.y - circle.center.y) +
+                std::abs(wall->radius - circle.radius);
+        } else {
+            if (ring.polyline.size() < 5 || !contains(ring, center)) continue;
+            for (const auto p : ring.polyline)
+                error = std::max(error, std::abs(std::hypot(p.x - center.x, p.y - center.y) - wall->radius));
+        }
+        if (error >= bestError) continue;
+        match = modeling::Circle2D{center.x, center.y, wall->radius - overlap};
+        bestError = error;
+    }
+    return match;
+}
+
+TopoDS_Face makeContourCutter(const PlanarContour& contour, const SurfacePatch& patch,
+    const std::vector<const SurfacePatch*>& planes, const std::vector<const Revolution*>& walls,
+    const SurfaceAnalysisResult& analysis, const PointIndex& samples, double spacing, double tolerance,
+    const std::function<bool()>& cancelled) {
+    if (contour.regions.size() != 1) return {};
+    const auto& region = contour.regions.front();
+    if (region.outer.polyline.size() <= 4 && region.holes.empty()) return {};
+    const double reach = std::max(2 * spacing, 3 * tolerance);
+    // Extend the cutter slightly past each matched wall so fuzzy intersection
+    // can build a shared edge without relying on coincident input wires.
+    const double overlap = std::max(10 * Precision::Confusion(), .1 * tolerance);
+    const auto outline = snappedOutline(contour, patch, planes, analysis, samples, reach, overlap, cancelled);
+    if (outline.empty()) return {};
+    modeling::SketchFeatureParams sketch;
+    sketch.plane = contour.plane;
+    sketch.keepCoincidentEndpoints = true;
+    for (std::size_t i = 0; i < outline.size(); ++i) {
+        const auto a = outline[i], b = outline[(i + 1) % outline.size()];
+        sketch.entities.push_back({i + 1, modeling::Line2D{a.x, a.y, b.x, b.y}});
+    }
+    for (const auto& hole : region.holes)
+        if (const auto circle = supportedContourHole(contour, hole, walls, reach, overlap))
+            sketch.entities.push_back({sketch.entities.size() + 1, *circle});
+    if (outline.size() <= 4 && outline.size() == sketch.entities.size()) return {};
+    TopoDS_Face face;
+    std::string error;
+    if (modeling::buildPlanarSketchFace(sketch, face, error)) return face;
+    return {};
 }
 
 double supportAngle(Vec3 origin, Vec3 axis, const std::vector<PointId>& ids, const PointIndex& samples) {
@@ -434,6 +590,7 @@ CuttingGeometry makeCuttingGeometry(const PointStore& points, const SurfaceAnaly
         }
     }
     std::unordered_set<PatchId> delayedCaps;
+    std::vector<const Revolution*> partitionWalls;
     for (const auto& wall : walls) {
         if (cancelled && cancelled()) return {};
         std::vector<Vec3> directions;
@@ -457,24 +614,43 @@ CuttingGeometry makeCuttingGeometry(const PointStore& points, const SurfaceAnaly
             }
         }
         const auto face = revolutionFace(wall, x, spacing, tolerance);
-        if (!face.IsNull()) output.faces.push_back({face,
+        if (face.IsNull()) continue;
+        partitionWalls.push_back(&wall);
+        output.faces.push_back({face,
             wall.angle > 0 ? BrepCuttingFace::Kind::Cone : BrepCuttingFace::Kind::Cylinder, wall.patch->id});
     }
+    std::vector<std::pair<const SurfacePatch*, TopoDS_Face>> planarCutters;
+    std::vector<const SurfacePatch*> partitionPlanes;
     for (const auto* patch : planes) {
         if (cancelled && cancelled()) return {};
         if (delayedCaps.count(patch->id)) continue;
         const auto& evidence = std::get<PlaneEvidence>(analysis.surfaces[patch->surfaceId - 1]);
-        const auto face = planeFace(evidence, *patch, adjacent[patch->id], samples,
-                                    options.planeMarginFraction, spacing, tolerance);
-        if (face.IsNull()) continue;
+        auto face = planeFace(evidence, *patch, adjacent[patch->id], samples,
+                              options.planeMarginFraction, spacing, tolerance);
+        if (!face.IsNull()) {
+            planarCutters.emplace_back(patch, std::move(face));
+            partitionPlanes.push_back(patch);
+        }
+    }
+    for (auto& [patch, face] : planarCutters) {
+        if (cancelled && cancelled()) return {};
+        const auto& evidence = std::get<PlaneEvidence>(analysis.surfaces[patch->surfaceId - 1]);
         auto contour = fitPlaneContour(evidence, *patch, samples, analysis.options.supportMeshing,
             std::min(tolerance, .5 * spacing), cancelled);
-        output.faces.push_back({face, BrepCuttingFace::Kind::Plane, patch->id, {}, std::move(contour)});
+        CuttingGeometry::Face cutter{std::move(face), BrepCuttingFace::Kind::Plane, patch->id};
+        if (contour) {
+            if (options.useObservedContourCutters)
+                cutter.contourShape = makeContourCutter(*contour, *patch, partitionPlanes, partitionWalls,
+                    analysis, samples, spacing, tolerance, cancelled);
+            cutter.contour = std::make_shared<const ContourMembership>(
+                [contour = std::move(*contour)](Vec3 position) { return contour.includes(position); });
+        }
+        output.faces.push_back(std::move(cutter));
     }
     auto freeform = fitFreeformFaces(points, analysis, samples, tree, spacing, tolerance,
                                     options.freeformExtendFraction, result.diagnostics, cancelled);
     result.quality.freeformFaceCount = freeform.size();
-    result.diagnostics.push_back("Cutting geometry: " + std::to_string(planes.size() - delayedCaps.size()) +
+    result.diagnostics.push_back("Cutting geometry: " + std::to_string(planarCutters.size()) +
         " planar patches, " + std::to_string(walls.size() - output.holeTools.size()) +
         " cylinder or cone patches, " + std::to_string(output.holeTools.size()) + " deferred hole tools");
     for (auto& face : freeform)

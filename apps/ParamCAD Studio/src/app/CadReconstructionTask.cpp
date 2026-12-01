@@ -286,6 +286,7 @@ QJsonObject closureAttemptReport(const reconstruction::BrepInspectionAttempt& at
         cutters.append(QJsonObject{{"id", qint64(cutters.size() + 1)}, {"kind", kinds[std::size_t(face.kind)]},
             {"patch_id", optionalNumber(face.patchId)}, {"solid_face_count", qint64(face.solidFaceCount)},
             {"merged_patch_id", optionalNumber(face.mergedPatchId)},
+            {"trimmed_to_observed_contour", face.trimmedToObservedContour},
             {"shared_face_count", qint64(face.sharedFaceCount)}});
     qint64 thinCount = 0;
     for (const auto& cell : attempt.cells) {

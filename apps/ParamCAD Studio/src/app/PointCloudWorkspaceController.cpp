@@ -359,6 +359,8 @@ void PointCloudWorkspaceController::connectUi()
             m_ui.viewer, &VTKViewer::setShowAllAssemblyBoundaries);
     connect(m_ui.relationsPanel, &PointCloudRelationsPanel::automaticSurfaceDisplayChanged,
             m_ui.viewer, &VTKViewer::setAutomaticPointCloudSurfaces);
+    connect(m_ui.relationsPanel, &PointCloudRelationsPanel::confidenceCutoffApplied,
+            m_ui.viewer, &VTKViewer::setPointCloudSurfaceConfidenceCutoff);
     connect(m_ui.relationsPanel, &PointCloudRelationsPanel::regionSurfaceDisplayRequested,
             m_ui.viewer, &VTKViewer::setPointCloudRegionSurface);
     connect(m_ui.relationsPanel, &PointCloudRelationsPanel::boundaryInspectionRequested,

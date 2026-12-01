@@ -480,6 +480,10 @@ PointCloudRelationsPanel::PointCloudRelationsPanel(QWidget* parent) : QWidget(pa
         m_confidenceCutoffValue->setText(QStringLiteral("%1%").arg(value));
         applyFilter();
     });
+    // 拖动过程只更新列表，松开滑块后再同步三维视图中的曲面显隐。
+    connect(m_confidenceCutoff, &QSlider::sliderReleased, this, [this] {
+        emit confidenceCutoffApplied(m_confidenceThreshold);
+    });
     m_cancelCad = new QPushButton(tr("取消 CAD 重建"), this);
     m_cancelCad->setObjectName("cancelCadReconstructionButton"); m_cancelCad->hide();
     layout->addWidget(m_cancelCad);

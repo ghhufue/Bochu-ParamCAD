@@ -47,6 +47,7 @@
 #include <QListWidget>
 #include <QPainter>
 #include <QPushButton>
+#include <QSlider>
 #include <QSurfaceFormat>
 #include <QScopeGuard>
 #include <QSpinBox>
@@ -1092,6 +1093,22 @@ int main(int argc, char** argv)
                 "right-click restores just the targeted collection to points");
         contextAction(tree, findNode(tree,1,displayRegion), "showCloudRegionSurfaceAction");
         require(document->revision()==displayRevision,"display settings do not alter cloud annotations or trigger reconstruction");
+        auto* cutoff = window.findChild<QSlider*>("cloudConfidenceCutoff");
+        require(cutoff, "advanced options expose the confidence cutoff slider");
+        const auto surfacesBeforeCutoff = viewer->displayedPointCloudSurfaces();
+        cutoff->setValue(100);
+        cutoff->sliderReleased();
+        std::set<int> expectedSurfaces;
+        for (int id : viewer->availablePointCloudSurfaces()) {
+            const auto* region = document->selection().region(id);
+            if (region && region->confidence >= 1.0) expectedSurfaces.insert(id);
+        }
+        require(viewer->displayedPointCloudSurfaces() == expectedSurfaces,
+                "releasing the cutoff hides surfaces whose confidence is below the threshold");
+        cutoff->setValue(0);
+        cutoff->sliderReleased();
+        require(viewer->displayedPointCloudSurfaces() == surfacesBeforeCutoff,
+                "clearing the cutoff restores the displayed surfaces");
         const auto cameraBeforeBoundary = viewer->cameraParameters();
         contextAction(tree, findNode(tree, 1, displayRegion), "inspectCloudRegionBoundaryAction");
         auto* boundaryPage = window.findChild<QWidget*>("cloudBoundaryPage");
