@@ -366,6 +366,44 @@ void torusChecks(Metrics& m, const SurfaceSupportValidationOptions& options, dou
 }
 } // namespace
 
+SurfaceFootprint fittedInspectionDomain(const PrimitiveEvidence& surface, const std::vector<PointSample>& samples,
+    const SurfaceMeshingSettings& settings) {
+    Metrics m;
+    m.evidence = surface;
+    if (samples.size() < 3 || !validGeometry(surface) || primitiveKind(surface) == PrimitiveKind::Torus) return {};
+    for (const auto& sample : samples) {
+        m.positions.emplace(sample.id, sample.position);
+        m.decision.supportPointIds.push_back(sample.id);
+    }
+    buildDomain(m, settings, 0);
+    using namespace math3;
+    for (size_t i = 0; i < m.domain.positions.size(); ++i) {
+        const auto p = m.positions.at(m.domain.sourcePointIds[i]);
+        const auto fitted = std::visit([&](const auto& e) -> modeling::Vec3 {
+            using T = std::decay_t<decltype(e)>;
+            if constexpr (std::is_same_v<T,PlaneEvidence>)
+                return subtract(p,scale(e.plane.normal,(dot(e.plane.normal,p)+e.plane.offset)/dot(e.plane.normal,e.plane.normal)));
+            if constexpr (std::is_same_v<T,SphereEvidence>)
+                return add(e.sphere.center,scale(normalized(subtract(p,e.sphere.center)),e.sphere.radius));
+            if constexpr (std::is_same_v<T,CylinderEvidence> || std::is_same_v<T,ConeEvidence>) {
+                Vec3 origin, axis;
+                double radius;
+                if constexpr (std::is_same_v<T,CylinderEvidence>) {
+                    origin=e.cylinder.axisPoint; axis=normalized(e.cylinder.axisDirection); radius=e.cylinder.radius;
+                } else {
+                    origin=e.cone.apex; axis=normalized(e.cone.axisDirection);
+                    radius=dot(subtract(p,origin),axis)*std::tan(e.cone.openingAngleRadians);
+                }
+                const auto center=add(origin,scale(axis,dot(subtract(p,origin),axis)));
+                return add(center,scale(normalized(subtract(p,center)),radius));
+            }
+            return p;
+        }, surface);
+        m.domain.positions[i]={fitted.x,fitted.y,fitted.z};
+    }
+    return std::move(m.domain);
+}
+
 const char* supportVerdictName(SupportVerdict v) noexcept {
     switch(v){case SupportVerdict::Accepted:return "accepted";case SupportVerdict::Rejected:return "rejected";default:return "needs_more_support";}
 }

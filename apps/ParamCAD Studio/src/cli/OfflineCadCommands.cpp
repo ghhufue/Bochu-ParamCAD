@@ -141,7 +141,7 @@ void reportProjectionSettings(QJsonObject& report, const ProjectionArguments& ar
     report["projection_settings"] = settings;
 }
 }
-void reconstructOfflineCad(const QStringList& args, QJsonObject& report, bool defaultToClosedBrep) {
+void reconstructOfflineCad(const QStringList& args, QJsonObject& report, bool defaultToClosedBrep, const QString& originalCloud) {
     using reconstruction::diagnostics::profileStage;
     const reconstruction::diagnostics::StageProfile profile("cad.offline");
     require(args.size()>=5,
@@ -175,7 +175,7 @@ void reconstructOfflineCad(const QStringList& args, QJsonObject& report, bool de
     if (closedBrep) closure = arguments.closure;
     const auto sourceTolerance = arguments.toleranceMm / reconstruction::millimetersPerUnit(unit).value();
     require(task.start(cloud,unit,{},sourceTolerance,{},{},projectionFallback,specializedRecovery,arguments.options,
-                       false,arguments.legacyAssembly,{},closure),
+                       false,arguments.legacyAssembly,{},closure, originalCloud.isEmpty() ? args[2] : originalCloud),
         "Cannot start point-cloud worker");
     if(!result)loop.exec();require(result.has_value(),"Point-cloud worker returned no result");
     report["cache"] = result->cache;

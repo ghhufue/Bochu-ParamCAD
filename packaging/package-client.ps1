@@ -183,6 +183,7 @@ foreach ($evidenceScript in @('contract.py','opencv_rgb.py','studio_worker.py'))
 }
 Copy-Item -LiteralPath (Join-Path $pipeline 'reconstruct.py'),(Join-Path $pipeline 'camera_info.example.json') -Destination (Join-Path $stage 'core\reconstruction')
 Copy-Item -LiteralPath (Join-Path $pipeline 'reconstruct_structured_light.py') -Destination (Join-Path $stage 'core\reconstruction')
+Copy-Item -LiteralPath (Join-Path $pipeline 'inspect_closure_depth.py') -Destination (Join-Path $stage 'core\reconstruction')
 Copy-Item -LiteralPath (Join-Path $pipeline 'render_structured_light.py') -Destination (Join-Path $stage 'core\reconstruction')
 Get-ChildItem -LiteralPath (Join-Path $pipeline 'structured_light') -Filter '*.py' -File | ForEach-Object {
     Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $stage 'core\reconstruction\structured_light')

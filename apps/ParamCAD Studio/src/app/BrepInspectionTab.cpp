@@ -257,7 +257,10 @@ void BrepInspectionTab::setResult(const reconstruction::ClosedBrepResult& result
     m_attempt->setCurrentIndex(static_cast<int>(m_preferredAttempt) - 1);
     m_attempt->setEnabled(m_attempts.size() > 1);
     m_clipAxis->setCurrentIndex(0);
-    m_summary->setText(error.isEmpty() ? fileName : fileName + QStringLiteral("\n") + error.trimmed());
+    QStringList summary{fileName};
+    if (!error.isEmpty()) summary << error.trimmed();
+    if (!result.depthSummary.empty()) summary << QString::fromStdString(result.depthSummary);
+    m_summary->setText(summary.join(QLatin1Char('\n')));
     m_framePending = true;
     updateAttempt(true);
     if (isVisible()) frameResult();

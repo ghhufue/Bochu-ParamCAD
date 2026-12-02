@@ -3,6 +3,9 @@
 #include "reconstruction/surface/SurfaceFootprint.h"
 
 namespace reconstruction {
+// Finite patch mesh in millimetres, with vertices projected onto its fitted surface.
+SurfaceFootprint fittedInspectionDomain(const PrimitiveEvidence& surface, const std::vector<PointSample>& samples,
+    const SurfaceMeshingSettings& settings);
 // Transactional: neither output is published when cancelled or malformed.
 bool validateSurfaceSupport(const PointStore& points,
     const std::vector<PrimitiveEvidence>& proposals, const SurfaceAnalysisOptions& options,

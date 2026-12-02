@@ -1015,7 +1015,7 @@ void PointCloudWorkspaceController::startCadReconstruction(CadPath path)
     m_cadUsedConfirmedContours = brepOptions && !brepOptions->planarBoundaries.empty();
     m_cadTask->start(std::move(cloud), *sourceUnit, std::move(hints),
                      m_ui.relationsPanel->surfaceTolerance(), m_surfaceAnalysis,std::move(relations),legacyAssembly,
-                     true, {}, true, legacyAssembly, meshCadSurfacePreview, std::move(brepOptions));
+                     true, {}, true, legacyAssembly, meshCadSurfacePreview, std::move(brepOptions), pointcloud::rootCloudPath(m_document->sourcePath()));
     emit logInfo(closedBrep ? workspaceTr("开始从点云重建闭合 B-Rep。") :
         workspaceTr("仅点云重建：使用观测坐标、法向、单位和用户模板，不读取源模型或面对应表。"));
 }

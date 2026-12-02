@@ -31,6 +31,7 @@ struct BrepClosureOptions {
     bool collectInspection = false;
     std::vector<BrepPlanarBoundary> planarBoundaries;
     bool useObservedContourCutters = true;
+    bool collectDepthEvidence = false;
 };
 
 struct BrepThinCellEvidence {
@@ -121,6 +122,9 @@ struct BrepInspectionAttempt {
     std::vector<BrepInspectionCell> cells;
     TopoDS_Solid solidBeforeHoleCuts;
     std::vector<TopoDS_Shape> holeTools;
+    // Pre-merge shared face geometry, indexed like sharedFaces, and pre-QC candidate.
+    std::vector<TopoDS_Face> depthSharedFaces;
+    TopoDS_Shape depthCandidate;
     bool contourSewing = false;
     std::size_t contourFaceCount = 0;
     std::size_t inferredSideFaceCount = 0;
@@ -171,6 +175,8 @@ struct ClosedBrepResult {
     std::vector<std::shared_ptr<const BrepInspectionAttempt>> attempts;
     // One-based number of the successful or furthest failed attempt.
     std::size_t preferredAttempt = 0;
+    std::string depthReportJson;
+    std::string depthSummary;
     std::shared_ptr<const BrepInspection> inspection;
 };
 

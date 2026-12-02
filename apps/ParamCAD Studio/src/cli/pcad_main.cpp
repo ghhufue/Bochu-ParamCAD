@@ -131,7 +131,7 @@ int offlineCad(const QStringList& arguments,const QString& reportPath){
         for(const auto& v:o.values.value(key))native<<key<<v;
     for(const auto& flag:o.flags)native<<flag;
     QJsonObject report{{"schema","paramcad.cli.result"},{"version",1},{"mode","offline"},{"cad_constructed",false}};
-    try{pcad::BackendLogScope logs;reconstructOfflineCad(native,report);}catch(const std::exception& e){report["status"]="failed";report["error"]=QString::fromUtf8(e.what());output(report,internalReport);throw;}
+    try{pcad::BackendLogScope logs;reconstructOfflineCad(native,report,true,source);}catch(const std::exception& e){report["status"]="failed";report["error"]=QString::fromUtf8(e.what());output(report,internalReport);throw;}
     output(report,internalReport);output(report,reportPath);return report["cad_constructed"].toBool()?0:1;
 }
 int offlineCloud(const QStringList& arguments,const QString& reportPath){

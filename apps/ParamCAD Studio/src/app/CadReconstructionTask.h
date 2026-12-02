@@ -84,7 +84,7 @@ public:
                bool projectionFallback = true, bool specializedRecovery = true,
                std::optional<reconstruction::ProjectionExtrusionOptions> projectionOptions = {},
                bool prepareSurfacePreview = true, bool legacyAssembly = false, PreviewMesher previewMesher = {},
-               std::optional<reconstruction::BrepClosureOptions> brepOptions = {});
+               std::optional<reconstruction::BrepClosureOptions> brepOptions = {}, QString sourceCloudPath = {});
     bool startProjection(PlyCloud cloud, reconstruction::LengthUnit unit,
                          reconstruction::ProjectionPath path = reconstruction::ProjectionPath::Automatic,
                          bool inspectOnly = false,

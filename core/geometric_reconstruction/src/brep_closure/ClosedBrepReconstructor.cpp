@@ -449,6 +449,7 @@ bool reconstructClosedBrep(const PointStore& points, const SurfaceAnalysisResult
                 });
                 if (!sewn.IsNull() && !(cancelled && cancelled())) {
                     attempt->stage = BrepInspectionAttempt::Stage::Finished;
+                    if (options.collectDepthEvidence) attempt->depthCandidate = sewn;
                     valid = checkSolid(sewn, observations, tolerance, options, output.quality, error, cancelled) &&
                         preservesPlanarBoundaries(sewn, boundaries, contourTolerance, error, cancelled);
                 }
@@ -519,6 +520,7 @@ bool reconstructClosedBrep(const PointStore& points, const SurfaceAnalysisResult
                 if (cancelled && cancelled()) return {};
                 if (!solid.IsNull() && finishSolid(solid, cutters, fuzzy, options, error, output.diagnostics, attempt)) {
                     attempt.stage = BrepInspectionAttempt::Stage::Finished;
+                    if (options.collectDepthEvidence) attempt.depthCandidate = solid;
                     if (checkSolid(solid, observations, tolerance, options, output.quality, error, cancelled) &&
                         (!boundaries.confirmedCount || preservesPlanarBoundaries(solid, boundaries, contourTolerance, error, cancelled)))
                         return solid;

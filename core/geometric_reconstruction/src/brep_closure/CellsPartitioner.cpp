@@ -318,6 +318,7 @@ TopoDS_Solid partitionAndSelect(const PointStore& points, const KdTree& tree, co
         const auto support = contourSupport ? std::optional<double>(.5 * (*pointSupport + *contourSupport)) : pointSupport;
         for (const auto id : cutters) ++attempt.cuttingFaceEvidence[id - 1].sharedFaceCount;
         faces.push_back({std::size_t(first - 1), std::size_t(second - 1), properties.Mass(), support.value_or(0)});
+        if (options.collectDepthEvidence) attempt.depthSharedFaces.push_back(face);
         attempt.sharedFaces.push_back({std::size_t(first), std::size_t(second), cutters, properties.Mass(), support,
                                        support.value_or(0) >= observedWallSupport, pointSupport, contourSupport});
     }

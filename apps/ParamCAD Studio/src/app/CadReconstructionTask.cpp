@@ -1,4 +1,6 @@
 #include "app/CadReconstructionTask.h"
+#include "app/BrepDepthEvidence.h"
+#include <QJsonDocument>
 #include <QCoreApplication>
 #include "io/PointCloudAdapter.h"
 #include "io/ReconstructionCache.h"
@@ -43,6 +45,7 @@ struct CadWork {
     bool prepareSurfacePreview;
     bool legacyAssembly;
     std::optional<reconstruction::BrepClosureOptions> brepOptions;
+    QString sourceCloudPath;
 };
 
 void prepareSourceSurfacePreview(const reconstruction::PointStore& source, double supportRadius,
@@ -80,7 +83,7 @@ void runCadWork(const CadWork& input, CadReconstructionResult& result,
     const std::function<bool()>& cancelled, const std::function<void(Stage)>& stageChanged,
     const reconstruction::GuidedRecognitionProgress& progress) {
     const auto& [cloud, unit, hints, sourceTolerance, analysis, relations, projectionFallback, specializedRecovery,
-                 projectionOptions, shouldPrepareSurfacePreview, legacyAssembly, brepOptions] = input;
+                 projectionOptions, shouldPrepareSurfacePreview, legacyAssembly, brepOptions, sourceCloudPath] = input;
     using reconstruction::diagnostics::profileStage;
     const reconstruction::diagnostics::StageProfile workerProfile("cad.worker", cloud.positions.size());
     if (cancelled()) return;
@@ -151,10 +154,16 @@ void runCadWork(const CadWork& input, CadReconstructionResult& result,
         if (analyzed) {
             stageChanged(Stage::ClosingBrep);
             auto& closed = result.closedBrep.emplace();
-            if (profileStage("cad.closed_brep", [&] {
-                return reconstruction::reconstructClosedBrep(points, result.analysis, *brepOptions, closed,
+            auto closure = *brepOptions;
+            const auto manifest = structuredDepthManifest(sourceCloudPath, unit);
+            closure.collectDepthEvidence = !manifest.isEmpty();
+            const bool accepted = profileStage("cad.closed_brep", [&] {
+                return reconstruction::reconstructClosedBrep(points, result.analysis, closure, closed,
                                                               failure, &recoverySource, cancelled);
-            })) {
+            });
+            if (closure.collectDepthEvidence && !cancelled())
+                inspectBrepDepth(manifest, points, result.analysis, closed, cancelled);
+            if (accepted) {
                 result.outcome = CadReconstructionResult::Outcome::Success;
                 return;
             }
@@ -371,6 +380,11 @@ QJsonObject closedBrepReport(const reconstruction::ClosedBrepResult& result, boo
             ? QJsonValue(qint64(result.preferredAttempt)) : QJsonValue(QJsonValue::Null)},
         {"surface_coverage", q.surfaceCoverage
             ? QJsonValue(surfaceCoverageReport(*q.surfaceCoverage, includeDetails)) : QJsonValue(QJsonValue::Null)}};
+    if (!result.depthReportJson.empty()) {
+        const auto depth = QJsonDocument::fromJson(QByteArray::fromStdString(result.depthReportJson)).object();
+        report["structured_light_depth"] = includeDetails ? depth :
+            QJsonObject{{"status", depth["status"]}, {"summary", depth["summary"]}};
+    }
     if (includeDetails) {
         QJsonArray attempts;
         for (const auto& attempt : result.attempts) attempts.append(closureAttemptReport(*attempt));
@@ -414,12 +428,12 @@ bool CadReconstructionTask::start(PlyCloud cloud, reconstruction::LengthUnit uni
     std::optional<reconstruction::SurfaceAnalysisResult> analysis,
     std::vector<reconstruction::SurfaceRelationHint> relations, bool projectionFallback, bool specializedRecovery,
     std::optional<reconstruction::ProjectionExtrusionOptions> projectionOptions, bool prepareSurfacePreview,
-    bool legacyAssembly, PreviewMesher previewMesher, std::optional<reconstruction::BrepClosureOptions> brepOptions)
+    bool legacyAssembly, PreviewMesher previewMesher, std::optional<reconstruction::BrepClosureOptions> brepOptions, QString sourceCloudPath)
 {
     const bool livePreview = previewMesher && !legacyAssembly;
     return startWork([input = CadWork{std::move(cloud), unit, std::move(hints), sourceTolerance,
             std::move(analysis), std::move(relations), projectionFallback, specializedRecovery,
-            std::move(projectionOptions), prepareSurfacePreview, legacyAssembly, std::move(brepOptions)},
+            std::move(projectionOptions), prepareSurfacePreview, legacyAssembly, std::move(brepOptions), std::move(sourceCloudPath)},
             mesher = std::move(previewMesher)]
             (auto& result, const auto& cancelled, const auto& reportStage, const ReportPreview& reportPreview) {
         reconstruction::GuidedRecognitionProgress progress;

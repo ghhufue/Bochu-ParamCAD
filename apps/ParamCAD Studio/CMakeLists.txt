@@ -282,7 +282,7 @@ qt_add_executable(CadPointCloudClient WIN32
     src/app/SchemaTranslation.cpp
     src/app/WorkspaceController.h
     src/app/CadReconstructionTask.h
-    src/app/CadReconstructionTask.cpp
+    src/app/CadReconstructionTask.cpp src/app/BrepDepthEvidence.cpp
     src/app/CapturePlan.h
     src/app/CaptureSettings.h
     src/app/CaptureSettings.cpp
@@ -551,7 +551,7 @@ if(CAD_CLIENT_BUILD_MODULE_CLIS)
         src/cli/modules/ModuleCli.cpp src/cli/modules/pcad_preprocess.cpp
         src/cli/modules/pcad_detect.cpp src/cli/modules/pcad_analyze.cpp
         src/cli/modules/pcad_recognize.cpp src/cli/modules/pcad_assemble.cpp src/cli/modules/pcad_project.cpp
-        src/app/CadReconstructionTask.h src/app/CadReconstructionTask.cpp
+        src/app/CadReconstructionTask.h src/app/CadReconstructionTask.cpp src/app/BrepDepthEvidence.cpp
         src/app/ReconstructionController.h src/app/ReconstructionController.cpp src/app/ProjectPaths.cpp
         src/capture/CaptureJson.cpp
         src/core/PointCloudDocument.h src/core/PointCloudDocument.cpp
@@ -611,7 +611,7 @@ if(CAD_CLIENT_BUILD_VALIDATION_TOOLS)
         ../../tools/validation/native/ReconstructionWorkflowStage.cpp
         ../../tools/validation/native/ReconstructionAssemblyStages.cpp
         ../../tools/validation/native/ReconstructionProjectionStages.cpp
-        src/app/CadReconstructionTask.h src/app/CadReconstructionTask.cpp
+        src/app/CadReconstructionTask.h src/app/CadReconstructionTask.cpp src/app/BrepDepthEvidence.cpp src/app/ProjectPaths.cpp
         src/io/ProjectStore.cpp src/io/FeatureCodec.cpp src/io/PlyWriter.cpp
         src/core/PointCloudDocument.h src/core/PointCloudDocument.cpp
         src/core/PointCloudSelection.cpp src/core/PointCloudEdits.cpp src/core/PointCloudRelations.cpp
@@ -737,7 +737,7 @@ if(CAD_CLIENT_BUILD_TESTS)
     set_tests_properties(point_cloud_document_test PROPERTIES TIMEOUT 60
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:CadPointCloudClient>")
     add_executable(cad_reconstruction_task_test tests/cad_reconstruction_task_test.cpp
-        src/app/CadReconstructionTask.h src/app/CadReconstructionTask.cpp
+        src/app/CadReconstructionTask.h src/app/CadReconstructionTask.cpp src/app/BrepDepthEvidence.cpp src/app/ProjectPaths.cpp
         src/io/PointCloudAdapter.cpp src/io/PlyReader.cpp)
     target_include_directories(cad_reconstruction_task_test PRIVATE src)
     target_link_libraries(cad_reconstruction_task_test PRIVATE
