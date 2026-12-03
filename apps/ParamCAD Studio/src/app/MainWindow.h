@@ -4,6 +4,7 @@
 #include "capture/ScanPlanner.h"
 
 #include <QMainWindow>
+#include <QPointer>
 #include "cli/CommandProtocol.h"
 
 class QAction;
@@ -91,6 +92,7 @@ private:
     QTabWidget* m_viewportTabs = nullptr;
     PlanarJunctionPanel* m_planarJunctionPanel = nullptr;
     BrepInspectionTab* m_brepInspectionTab = nullptr;
+    QPointer<BrepInspectionTab> m_brepStepTab;
     SketchToolPalette* m_toolPalette = nullptr;
     ModelingPanel* m_modelingPanel = nullptr;
     PointCloudRelationsPanel* m_relationsPanel = nullptr;
@@ -150,6 +152,7 @@ private:
     QAction* m_cadWithoutProjectionAction = nullptr;
     QAction* m_projectionDebugAction = nullptr;
     QAction* m_brepInspectionAction = nullptr;
+    QAction* m_brepStepAction = nullptr;
     QAction* m_cancelCadAction = nullptr;
 
 };

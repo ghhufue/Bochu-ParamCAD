@@ -2210,12 +2210,12 @@ Executable path %7</translation>
         <translation>Create Sketch</translation>
     </message>
     <message>
-        <source>用于闭合 B-Rep</source>
-        <translation>Use in Closed B-Rep</translation>
+        <source>用于逐步拼接</source>
+        <translation>Use in Step Inspection</translation>
     </message>
     <message>
-        <source>撤销 B-Rep 轮廓确认</source>
-        <translation>Remove from Closed B-Rep</translation>
+        <source>撤销轮廓确认</source>
+        <translation>Clear Contour Confirmation</translation>
     </message>
     <message>
         <source> 源单位</source>
@@ -4592,6 +4592,62 @@ Photos from the previous successful detection are still available.</translation>
     <message>
         <source>局部重切 %1 · %2 mm</source>
         <translation>Local repartition %1 · %2 mm</translation>
+    </message>
+    <message>
+        <source>自动轮廓缝合 %1 · %2 mm</source>
+        <translation>Automatic contour sewing %1 · %2 mm</translation>
+    </message>
+    <message>
+        <source>自动拼接后切分 %1 · %2 mm</source>
+        <translation>Partition with automatically joined contours %1 · %2 mm</translation>
+    </message>
+    <message>
+        <source>局部扩展切分</source>
+        <translation>Local contour extension</translation>
+    </message>
+    <message>
+        <source>扩展切分交线</source>
+        <translation>Expanded cutter intersection</translation>
+    </message>
+    <message>
+        <source>亮青色切分交线 %1</source>
+        <translation>Cyan cutter intersections %1</translation>
+    </message>
+    <message>
+        <source>蓝色相交线 %1</source>
+        <translation>Blue intersections %1</translation>
+    </message>
+    <message>
+        <source>开放壳 %1 · 闭壳 %2 · %3 · 绿色共边 %4 · 橙色自由边 %5 · 紫色非流形边 %6 · 金黄色融合边 %7</source>
+        <translation>Open shells %1 · Closed shells %2 · %3 · Green shared edges %4 · Orange free edges %5 · Purple non-manifold edges %6 · Gold fused edges %7</translation>
+    </message>
+    <message>
+        <source>局部扩展切分 %1 · %2 mm</source>
+        <translation>Partition with local contour extensions %1 · %2 mm</translation>
+    </message>
+    <message>
+        <source>扩展模式用于切分对照。局部扩展根据原始支持点延伸部分边界。</source>
+        <translation>Compare partition results with extensions. Local extension uses the original support samples to extend parts of a contour.</translation>
+    </message>
+    <message>
+        <source>局部接合 %1 段 · 证据不足 %2 · 配对不唯一 %3</source>
+        <translation>Local contact segments %1 · Insufficient support %2 · Ambiguous matches %3</translation>
+    </message>
+    <message>
+        <source>边接边</source>
+        <translation>Edge to edge</translation>
+    </message>
+    <message>
+        <source>边接面内</source>
+        <translation>Edge to face interior</translation>
+    </message>
+    <message>
+        <source>%1 · 面片 %2 / %3 · 外推 %4 / %5 mm</source>
+        <translation>%1 · Patches %2 / %3 · Extensions %4 / %5 mm</translation>
+    </message>
+    <message>
+        <source>自动工程轮廓面 %1 · 缝合共边 %2 · 金黄色融合边 %3 · 未闭合边 %4</source>
+        <translation>Automatic engineering faces %1 · Sewn edges %2 · Fused edges in gold %3 · Open edges %4</translation>
     </message>
     <message>
         <source> · 薄 Cell</source>

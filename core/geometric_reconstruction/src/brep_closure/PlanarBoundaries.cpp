@@ -310,17 +310,20 @@ bool makePlanarBoundaryFaces(const std::vector<BrepPlanarBoundary>& boundaries, 
 }
 
 TopoDS_Solid sewPlanarBoundaryFaces(PlanarBoundaryFaces& boundaries, double tolerance, BrepInspectionAttempt& attempt,
-    std::string& error, const std::function<bool()>& cancelled) {
+    std::string& error, const std::function<bool()>& cancelled, BrepStepResult* step, bool inferSideWalls,
+    bool retainSewnFaces) {
     BRepBuilderAPI_Sewing sewing(tolerance, true, true, true, false);
+    const occ::handle<Message_ProgressIndicator> progress = step && cancelled
+        ? new CancellationProgress(cancelled) : nullptr;
     const auto sew = [&] {
         sewing.Init(tolerance, true, true, true, false);
         for (const auto& face : boundaries.faces) sewing.Add(face.shape);
-        sewing.Perform();
+        sewing.Perform(Message_ProgressIndicator::Start(progress));
         return sewnSolid(sewing);
     };
     auto solid = sew();
     if (cancelled && cancelled()) return {};
-    if (solid.IsNull()) {
+    if (inferSideWalls && solid.IsNull()) {
         auto sides = pairedSideFaces(boundaries, sewing, tolerance, cancelled);
         if (cancelled && cancelled()) return {};
         if (!sides.empty()) {
@@ -330,7 +333,7 @@ TopoDS_Solid sewPlanarBoundaryFaces(PlanarBoundaryFaces& boundaries, double tole
         }
     }
     if (cancelled && cancelled()) return {};
-    if (solid.IsNull()) {
+    if (inferSideWalls && solid.IsNull()) {
         auto sides = pairedEdgeSideFaces(boundaries, sewing, tolerance, cancelled);
         if (cancelled && cancelled()) return {};
         if (!sides.empty()) {
@@ -340,7 +343,18 @@ TopoDS_Solid sewPlanarBoundaryFaces(PlanarBoundaryFaces& boundaries, double tole
             solid = sew();
         }
     }
-    if (!solid.IsNull()) return solid;
+    if (step) inspectSewing(sewing, boundaries, *step, cancelled);
+    if (retainSewnFaces && !sewing.SewedShape().IsNull() &&
+        sewing.NbMultipleEdges() == 0 && sewing.NbDeletedFaces() == 0) {
+        for (auto& face : boundaries.faces) {
+            if (cancelled && cancelled()) return {};
+            if (!sewing.IsModified(face.shape)) continue;
+            const auto& modified = sewing.Modified(face.shape);
+            if (!modified.IsNull() && modified.ShapeType() == TopAbs_FACE)
+                face.shape = TopoDS::Face(modified);
+        }
+    }
+    if (!solid.IsNull() || step) return solid;
     for (int i = 1; i <= sewing.NbFreeEdges(); ++i) {
         if (cancelled && cancelled()) return {};
         const auto edge = sewing.FreeEdge(i);

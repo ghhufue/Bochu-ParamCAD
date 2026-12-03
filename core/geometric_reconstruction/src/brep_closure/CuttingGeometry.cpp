@@ -122,7 +122,8 @@ struct PlanarContour {
 };
 
 std::optional<PlanarContour> fitPlaneContour(const PlaneEvidence& evidence, const SurfacePatch& patch,
-    const PointIndex& samples, const SurfaceMeshingSettings& settings, double tolerance,
+    const PointIndex& samples, const SurfaceMeshingSettings& settings, double tolerance, double planeTolerance,
+    std::vector<TopoDS_Face>* engineeringFaces,
     const std::function<bool()>& cancelled) {
     const auto n = evidence.plane.normal;
     const auto first = samples.at(patch.supportPointIds.front())->position;
@@ -154,6 +155,15 @@ std::optional<PlanarContour> fitPlaneContour(const PlaneEvidence& evidence, cons
         for (const auto& hole : indices.holes) region.holes.push_back(ring(hole));
     }
     if (contours.empty()) return {};
+    if (engineeringFaces) {
+        const auto engineering = contour_fitting::parameterizeContours(contours,
+            brepEngineeringContourOptions(planeTolerance, brepContourSpacing(contours)), cancelled);
+        if (engineering.failure == contour_fitting::FitFailure::None) {
+            auto boundary = prepareBrepStepBoundary(patch.id,
+                {brepContourSketches(contour.plane, engineering.contours, cancelled), {}});
+            *engineeringFaces = std::move(boundary.faces);
+        }
+    }
     // Use the same constrained line/circle fit as contour inspection. The fit
     // must preserve all outer rings and holes before it can weigh wall support.
     auto fit = contour_fitting::parameterizeContours(contours, {tolerance, 256, true}, cancelled);
@@ -632,11 +642,15 @@ CuttingGeometry makeCuttingGeometry(const PointStore& points, const SurfaceAnaly
             partitionPlanes.push_back(patch);
         }
     }
+    const bool fitEngineeringContours = options.automaticPlanarSewing && options.useObservedContourCutters &&
+        options.planarBoundaries.empty();
     for (auto& [patch, face] : planarCutters) {
         if (cancelled && cancelled()) return {};
         const auto& evidence = std::get<PlaneEvidence>(analysis.surfaces[patch->surfaceId - 1]);
+        std::vector<TopoDS_Face> engineeringFaces;
         auto contour = fitPlaneContour(evidence, *patch, samples, analysis.options.supportMeshing,
-            std::min(tolerance, .5 * spacing), cancelled);
+            std::min(tolerance, .5 * spacing), tolerance,
+            fitEngineeringContours ? &engineeringFaces : nullptr, cancelled);
         CuttingGeometry::Face cutter{std::move(face), BrepCuttingFace::Kind::Plane, patch->id};
         if (contour) {
             if (options.useObservedContourCutters)
@@ -644,6 +658,11 @@ CuttingGeometry makeCuttingGeometry(const PointStore& points, const SurfaceAnaly
                     analysis, samples, spacing, tolerance, cancelled);
             cutter.contour = std::make_shared<const ContourMembership>(
                 [contour = std::move(*contour)](Vec3 position) { return contour.includes(position); });
+        }
+        for (auto& engineeringFace : engineeringFaces) {
+            CuttingGeometry::Face bounded{std::move(engineeringFace), BrepCuttingFace::Kind::Plane, patch->id};
+            bounded.contour = cutter.contour;
+            output.automaticPlanarFaces.push_back(std::move(bounded));
         }
         output.faces.push_back(std::move(cutter));
     }

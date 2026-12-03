@@ -343,6 +343,20 @@ void MainWindow::createWorkspaceControllers()
     connect(m_brepInspectionAction, &QAction::triggered, this, [this] {
         if (m_brepInspectionTab) showViewportTab(m_brepInspectionTab, m_brepInspectionAction->text());
     });
+    connect(m_brepStepAction, &QAction::triggered, this, [this] {
+        if (m_brepStepTab && m_brepStepTab->hasStepSession()) {
+            showViewportTab(m_brepStepTab, m_brepStepAction->text());
+            return;
+        }
+        auto session = m_pointCloudWorkspace->snapshotBrepStep();
+        if (!session) return;
+        if (!m_brepStepTab) m_brepStepTab = new BrepInspectionTab(m_viewportTabs);
+        m_brepStepTab->setStepSession(std::move(session));
+        showViewportTab(m_brepStepTab, m_brepStepAction->text());
+    });
+    connect(m_pointCloudWorkspace, &PointCloudWorkspaceController::brepStepInputsChanged, this, [this] {
+        if (m_brepStepTab) m_brepStepTab->invalidateStepSession();
+    });
     connect(m_pointCloudDocument, &PointCloudDocument::cloudChanged, this, [this] {
         if (!m_brepInspectionTab) return;
         if (auto* viewer = viewportOf(m_brepInspectionTab)) viewer->setRenderingActive(false);
@@ -602,6 +616,8 @@ void MainWindow::createMenus()
     m_brepInspectionAction = debugMenu->addAction(tr("B-Rep 检查"));
     m_brepInspectionAction->setObjectName(QStringLiteral("brepInspectionAction"));
     m_brepInspectionAction->setEnabled(false);
+    m_brepStepAction = debugMenu->addAction(tr("B-Rep 逐步拼接"));
+    m_brepStepAction->setObjectName(QStringLiteral("brepStepInspectionAction"));
 
     QMenu* viewMenu = menuBar()->addMenu(tr("视图(&V)"));
     viewMenu->addAction(m_resetCameraAction);
@@ -681,7 +697,7 @@ void MainWindow::createCentralArea()
         }
         m_viewportTabs->removeTab(tab);
         page->hide();
-        if (page != m_brepInspectionTab &&
+        if (page != m_brepInspectionTab && page != m_brepStepTab &&
             (!m_planarJunctionPanel || page != m_planarJunctionPanel->viewport())) page->deleteLater();
     });
 }

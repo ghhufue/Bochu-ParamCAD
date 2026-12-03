@@ -27,7 +27,9 @@ struct ReconstructRequest;
 class ScenePanel;
 class QThread;
 class VTKViewer;
+struct BrepStepSession;
 struct PointCloudContourInput;
+struct PointCloudContourFit;
 namespace reconstruction { enum class ProjectionPath; }
 
 struct PointCloudWorkspaceUi
@@ -63,6 +65,7 @@ public:
     void reconstructCad();
     void reconstructCadLegacy();
     void reconstructCadWithoutProjection();
+    std::shared_ptr<const BrepStepSession> snapshotBrepStep();
     void runProjectionDebug();
     void cancelCadReconstruction();
     void prepareProjectReplacement();
@@ -74,6 +77,7 @@ signals:
     void cliOperationFinished(const QJsonObject& result);
     void contourSketchCreated(modeling::FeatureId id);
     void brepInspectionReady(const CadReconstructionResult& result, const QString& sourceName, bool openTab);
+    void brepStepInputsChanged();
 
 private:
     enum class CadPath { ClosedBrep, Parametric, LegacyAssembly };
@@ -116,9 +120,8 @@ private:
     QThread* m_exportThread = nullptr;
     QThread* m_importThread = nullptr;
     QThread* m_contourFitThread = nullptr;
-    struct ContourPreview;
     std::shared_ptr<const PointCloudContourInput> m_contourInput;
-    std::shared_ptr<const ContourPreview> m_contourPreview;
+    std::shared_ptr<const PointCloudContourFit> m_contourPreview;
     std::optional<double> m_contourUnitScale;
     quint64 m_contourFitRevision = 0;
     int m_contourRegionId = 0;
@@ -140,7 +143,6 @@ private:
     QPointer<QComboBox> m_projectionMode;
     bool m_startingCad = false;
     bool m_cadOverwriteManual = false;
-    bool m_cadUsedConfirmedContours = false;
     bool m_analyseAfterCad = false;
     bool m_inferAfterCad = false;
     double m_cadPreviewScale = 1;

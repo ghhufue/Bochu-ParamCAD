@@ -86,7 +86,7 @@ flowchart TD
 
 ## 闭合 B-Rep
 
-默认 CAD 重建由 `ClosedBrepReconstructor` 使用毫米坐标下的观测、曲面及关系构建单个闭合实体。Studio 可附带当前面片确认的平面轮廓，参与缝合或后续空间切分。质检通过后，工作区将 B-Rep 提交到视口，PCAD 通过 `body.brep` 保存几何。操作和诊断见[闭合 B-Rep 重建与检查](/modules/closed-brep)。
+默认 CAD 重建由 `ClosedBrepReconstructor` 使用毫米坐标下的观测、曲面及关系构建单个闭合实体。它自动拟合平面工程轮廓并缝合有限面，必要时将拼接后的面带入空间切分。质检通过后，工作区将 B-Rep 提交到视口，PCAD 通过 `body.brep` 保存几何。操作和诊断见[闭合 B-Rep 重建与检查](/modules/closed-brep)。
 
 ## 表面场景与实体推断
 

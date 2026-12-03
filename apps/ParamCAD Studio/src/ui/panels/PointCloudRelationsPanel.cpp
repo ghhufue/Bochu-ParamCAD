@@ -364,7 +364,7 @@ PointCloudRelationsPanel::PointCloudRelationsPanel(QWidget* parent) : QWidget(pa
     fitButtons->addWidget(m_fitContour);
     fitButtons->addWidget(m_createContourSketch);
     contourLayout->addLayout(fitButtons);
-    m_confirmContour = new QPushButton(tr("用于闭合 B-Rep"), m_contourControls);
+    m_confirmContour = new QPushButton(tr("用于逐步拼接"), m_contourControls);
     m_confirmContour->setObjectName("confirmCloudContourForBrep");
     m_confirmContour->setCheckable(true);
     m_confirmContour->setEnabled(false);
@@ -603,7 +603,7 @@ void PointCloudRelationsPanel::setContourFitState(bool busy, bool ready, const Q
 void PointCloudRelationsPanel::setContourConfirmed(bool confirmed)
 {
     m_confirmContour->setChecked(confirmed);
-    m_confirmContour->setText(confirmed ? tr("撤销 B-Rep 轮廓确认") : tr("用于闭合 B-Rep"));
+    m_confirmContour->setText(confirmed ? tr("撤销轮廓确认") : tr("用于逐步拼接"));
     m_confirmContour->setEnabled(m_boundaryActive && m_contourOptions->isEnabled() &&
         (confirmed || m_createContourSketch->isEnabled()));
 }

@@ -1,4 +1,6 @@
 #include "app/MainWindow.h"
+#include "app/BrepInspectionTab.h"
+#include "app/BrepStepSession.h"
 #include "app/CadReconstructionTask.h"
 #include "app/ModelingController.h"
 #include "app/PointCloudWorkspaceController.h"
@@ -46,6 +48,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPainter>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSlider>
 #include <QSurfaceFormat>
@@ -407,6 +410,264 @@ int previewFacePhotos(const QString& cloud, const QString& calibration, const QS
     return 0;
 }
 
+template<class Predicate>
+void waitForBrepStep(QLabel* details, Predicate ready, int timeoutMs = 5000)
+{
+    QElapsedTimer elapsed;
+    elapsed.start();
+    while (!ready() && elapsed.elapsed() < timeoutMs) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+        QThread::msleep(5);
+    }
+    require(ready(), qPrintable(details->text()));
+}
+
+QJsonObject inspectConfirmedContourSteps(MainWindow& window, bool smoke)
+{
+    auto* openSteps = window.findChild<QAction*>("brepStepInspectionAction");
+    require(openSteps && openSteps->isEnabled(), "step inspection is available before B-Rep reconstruction");
+    openSteps->trigger();
+    auto* stepTab = window.findChild<QWidget*>("brepStepInspectionTab");
+    require(stepTab, "the step inspection tab opens with confirmed contours");
+    auto* index = stepTab->findChild<QSpinBox*>("brepStepIndex");
+    auto* compare = stepTab->findChild<QCheckBox*>("brepStepCompare");
+    auto* layer = stepTab->findChild<QComboBox*>("brepInspectionLayer");
+    auto* feature = stepTab->findChild<QComboBox*>("brepStepFeature");
+    auto* details = stepTab->findChild<QLabel*>("brepInspectionDetails");
+    auto* evidence = stepTab->findChild<QPlainTextEdit*>("brepInspectionEvidence");
+    require(index && compare && layer && feature && details && evidence, "step controls are connected");
+    if (!smoke) {
+        auto* list = stepTab->findChild<QListWidget*>("brepStepBoundaryList");
+        waitForBrepStep(details, [&] { return list && list->count() > 0; });
+        stepTab->findChild<QPushButton*>("brepStepAutomatic")->setChecked(false);
+        for (int i = 0; i < list->count(); ++i)
+            if (!list->item(i)->data(Qt::UserRole + 1).toBool())
+                list->item(i)->setCheckState(Qt::Unchecked);
+        index->setValue(1);
+    }
+    waitForBrepStep(details, [&] {
+        return index->value() == 1 && index->maximum() == 1 && feature->count() > 1 &&
+            details->text().contains(QStringLiteral("开放壳"));
+    });
+    QJsonObject report{{"edges", details->text()}};
+    require(details->text().contains(QStringLiteral("开放壳")) &&
+        (!smoke || details->text().contains(QStringLiteral("开放壳 1"))),
+        "a step without a closed solid exposes selectable free edges");
+    compare->setChecked(true);
+    waitForBrepStep(details, [&] { return evidence->toPlainText().contains(QStringLiteral("自由边 0 →")); });
+    layer->setCurrentIndex(1);
+    report.insert("partition", details->text());
+    report.insert("possible_inspections", feature->count() - 1);
+    if (smoke) {
+        require(details->text().contains(QStringLiteral("Cell 1")) && feature->count() > 2,
+            "the unsplit envelope retains the finite cutting face");
+        auto* mode = stepTab->findChild<QComboBox*>("brepStepMode");
+        require(mode && mode->findText(QStringLiteral("局部扩展切分")) >= 0,
+            "the step inspector exposes the local extension comparison");
+        mode->setCurrentIndex(mode->findText(QStringLiteral("局部扩展切分")));
+        waitForBrepStep(details, [&] {
+            return details->text().contains(QStringLiteral("Cell 1")) && feature->count() > 2;
+        });
+        index->setValue(0);
+        waitForBrepStep(details, [&] { return feature->count() == 2; });
+    }
+    return report;
+}
+
+void verifyAutomaticBrepSteps(MainWindow& window, const QTemporaryDir& temp)
+{
+    QByteArray points;
+    std::vector<DetectedPointCloudSurface> planes;
+    vtkIdType row = 0;
+    const auto addPlane = [&](const QString& name, double confidence, int axis, int radius, int offset) {
+        auto& plane = planes.emplace_back();
+        plane.surface.geometry = "plane";
+        plane.surface.name = name;
+        plane.surface.confidence = confidence;
+        plane.surface.parameters = {{"offset", -offset},
+            {"normal", QJsonArray{int(axis == 0), int(axis == 1), int(axis == 2)}}};
+        for (int a = -radius; a <= radius; ++a) for (int b = -radius; b <= radius; ++b) {
+            std::array<int, 3> p{};
+            p[axis] = offset;
+            p[(axis + 1) % 3] = a;
+            p[(axis + 2) % 3] = b;
+            plane.points.push_back(row++);
+            points += QStringLiteral("%1 %2 %3\n").arg(p[0]).arg(p[1]).arg(p[2]).toUtf8();
+        }
+    };
+    addPlane("Small trusted", .91, 1, 9, 0);
+    addPlane("Large lower confidence", .49, 0, 22, 3);
+    addPlane("Large trusted", .91, 2, 14, 0);
+    QFile ply(temp.filePath("auto-brep.ply"));
+    require(ply.open(QIODevice::WriteOnly), "write intersecting planes");
+    ply.write("ply\nformat ascii 1.0\nelement vertex " + QByteArray::number(row)
+        + "\nproperty float x\nproperty float y\nproperty float z\nend_header\n" + points);
+    ply.close();
+    QFile sidecar(temp.filePath("auto-brep.json"));
+    require(sidecar.open(QIODevice::WriteOnly), "write step fixture units");
+    sidecar.write(R"({"unit":"mm"})");
+    sidecar.close();
+    auto* document = window.findChild<VTKViewer*>()->pointCloudDocument();
+    QString error;
+    require(document->load(ply.fileName(), error), qPrintable(error));
+    document->addSurfaces(planes);
+
+    auto* action = window.findChild<QAction*>("brepStepInspectionAction");
+    action->trigger();
+    auto* tab = window.findChild<QWidget*>("brepStepInspectionTab");
+    require(tab, "recognized planes open the diagnostic without any confirmations");
+    auto* list = tab->findChild<QListWidget*>("brepStepBoundaryList");
+    auto* index = tab->findChild<QSpinBox*>("brepStepIndex");
+    auto* layer = tab->findChild<QComboBox*>("brepInspectionLayer");
+    auto* feature = tab->findChild<QComboBox*>("brepStepFeature");
+    auto* details = tab->findChild<QLabel*>("brepInspectionDetails");
+    auto* evidence = tab->findChild<QPlainTextEdit*>("brepInspectionEvidence");
+    auto* automatic = tab->findChild<QPushButton*>("brepStepAutomatic");
+    auto* rollback = tab->findChild<QPushButton*>("brepStepRollback");
+    auto* reset = tab->findChild<QPushButton*>("brepStepReset");
+    require(list && index && layer && feature && details && evidence && automatic && rollback && reset,
+        "automatic and rollback controls are available");
+    waitForBrepStep(details, [&] {
+        return index->value() == 3 && !automatic->isChecked() &&
+            evidence->toPlainText().contains("Small trusted");
+    });
+    require(list->item(0)->text().contains("Large lower confidence") &&
+        list->item(1)->text().contains("Large trusted") && list->item(2)->text().contains("Small trusted") &&
+        list->item(0)->text().contains(QStringLiteral("排序分")),
+        "area can advance a large usable plane across confidence levels and the score is visible");
+    require(feature->findText(QStringLiteral("相交线"), Qt::MatchStartsWith) >= 0,
+        "finite analytic intersections are available after automatic insertion");
+    rollback->click();
+    waitForBrepStep(details, [&] { return index->value() == 2 && evidence->toPlainText().contains("Large trusted"); });
+    reset->click();
+    layer->setCurrentIndex(1);
+    waitForBrepStep(details, [&] { return index->value() == 0 && feature->count() == 2; });
+    automatic->click();
+    waitForBrepStep(details, [&] {
+        return index->value() == 3 && !automatic->isChecked() && feature->count() > 2;
+    });
+    action->trigger();
+    require(index->value() == 3, "reopening the tab preserves the inserted prefix");
+}
+
+void verifyBrepEdgeFusionView()
+{
+    auto session = std::make_shared<BrepStepSession>();
+    session->sourceName = QStringLiteral("Plane gap fixture");
+    session->inspection.boundsMm = {0, 10, -5, 5, -5, 5};
+    session->toleranceMm = .08;
+    const auto addPlane = [&](const modeling::Plane3d& plane, const QString& name) {
+        modeling::SketchFeatureParams sketch;
+        sketch.plane = plane;
+        sketch.entities = {{1, modeling::Line2D{0, .06, 10, .06}},
+            {2, modeling::Line2D{10, .06, 10, 5}}, {3, modeling::Line2D{10, 5, 0, 5}},
+            {4, modeling::Line2D{0, 5, 0, .06}}};
+        session->inputs.push_back({session->inputs.size() + 1, name, true, .9, 0,
+            reconstruction::BrepPlanarBoundary{{sketch}, {}}});
+    };
+    addPlane({{0, 0, 0}}, "Floor");
+    addPlane({{0, 0, 0}, {0, -1, 0}, {1, 0, 0}}, "Wall");
+
+    BrepInspectionTab tab;
+    tab.setAttribute(Qt::WA_DontShowOnScreen);
+    tab.show();
+    tab.setStepSession(session);
+    auto* index = tab.findChild<QSpinBox*>("brepStepIndex");
+    auto* fuse = tab.findChild<QCheckBox*>("brepStepFuseEdges");
+    auto* onlyFused = tab.findChild<QCheckBox*>("brepStepOnlyFused");
+    auto* locate = tab.findChild<QPushButton*>("brepStepLocateFusion");
+    auto* layer = tab.findChild<QComboBox*>("brepInspectionLayer");
+    auto* feature = tab.findChild<QComboBox*>("brepStepFeature");
+    auto* details = tab.findChild<QLabel*>("brepInspectionDetails");
+    auto* evidence = tab.findChild<QPlainTextEdit*>("brepInspectionEvidence");
+    require(index && fuse && onlyFused && locate && layer && feature && details && evidence && fuse->isChecked(),
+        "edge fusion is enabled in the inspection page");
+    waitForBrepStep(details, [&] { return index->maximum() == 2; });
+    index->setValue(2);
+    waitForBrepStep(details, [&] { return details->text().contains(QStringLiteral("金黄色融合边 1")); });
+    require(feature->count() > 2 && locate->isEnabled(), "the unfiltered view contains free edges and can focus the fusion");
+    onlyFused->setChecked(true);
+    require(feature->count() == 2 && feature->itemText(1).startsWith(QStringLiteral("融合边")),
+        "the filter keeps only fused edges in the selector");
+    feature->setCurrentIndex(feature->findText(QStringLiteral("融合边"), Qt::MatchStartsWith));
+    require(evidence->toPlainText().contains(QStringLiteral("#1, #2")) &&
+        evidence->toPlainText().contains(QStringLiteral("端点最大移动")), "selectable gold seam reports its sources");
+    locate->click();
+    const auto camera = tab.findChild<VTKViewer*>()->cameraParameters();
+    require(std::abs(camera.target[0] - 5.) < 1e-6 && std::abs(camera.target[1]) < 1e-6 &&
+        std::abs(camera.target[2]) < 1e-6, "locating a fused edge frames its bounds");
+    onlyFused->setChecked(false);
+    require(feature->count() > 2, "clearing the filter restores the other edges");
+    layer->setCurrentIndex(1);
+    require(details->text().startsWith(QStringLiteral("Cell 2")), "the fused faces drive the cell view");
+    fuse->setChecked(false);
+    waitForBrepStep(details, [&] { return details->text().startsWith(QStringLiteral("Cell 1")); });
+    fuse->setChecked(true);
+    waitForBrepStep(details, [&] { return details->text().startsWith(QStringLiteral("Cell 2")); });
+    index->setValue(1);
+    waitForBrepStep(details, [&] {
+        return details->text().startsWith(QStringLiteral("Cell 1")) &&
+            details->text().contains(QStringLiteral("金黄色融合边 0"));
+    });
+    auto* mode = tab.findChild<QComboBox*>("brepStepMode");
+    require(mode, "the step inspector exposes expansion modes");
+    layer->setCurrentIndex(0);
+    fuse->setChecked(false);
+    onlyFused->setChecked(true);
+    mode->setCurrentIndex(mode->findText(QStringLiteral("矩形扩展切分")));
+    index->setValue(2);
+    const auto showsCuttingIntersections = [&] {
+        const auto summary = details->text();
+        return summary.contains(QStringLiteral("亮青色切分交线 ")) &&
+            !summary.contains(QStringLiteral("亮青色切分交线 0"));
+    };
+    waitForBrepStep(details, [&] {
+        return !onlyFused->isChecked() && showsCuttingIntersections() &&
+            feature->findText(QStringLiteral("扩展切分交线"), Qt::MatchStartsWith) > 0;
+    });
+    feature->setCurrentIndex(feature->findText(QStringLiteral("扩展切分交线"), Qt::MatchStartsWith));
+    require(evidence->toPlainText().contains(QStringLiteral("#1, #2")), "the cyan intersection reports both expanded cutters");
+    layer->setCurrentIndex(1);
+    require(showsCuttingIntersections(), "the cell view includes the expanded intersection");
+}
+
+int probeAutomaticBrepSteps(const QString& cloud, const QString& annotations)
+{
+    MainWindow window;
+    window.setAttribute(Qt::WA_DontShowOnScreen);
+    window.show();
+    QCoreApplication::processEvents();
+    auto* document = window.findChild<VTKViewer*>()->pointCloudDocument();
+    QString error;
+    require(document->load(cloud, error), qPrintable(error));
+    QFile snapshot(annotations);
+    require(snapshot.open(QIODevice::ReadOnly) &&
+        document->restoreAutomaticAnnotations(QJsonDocument::fromJson(snapshot.readAll()).object(), error),
+        qPrintable(error));
+    QElapsedTimer elapsed;
+    elapsed.start();
+    window.findChild<QAction*>("brepStepInspectionAction")->trigger();
+    auto* tab = window.findChild<QWidget*>("brepStepInspectionTab");
+    require(tab, "open automatic inspection with existing plane fits");
+    auto* index = tab->findChild<QSpinBox*>("brepStepIndex");
+    auto* details = tab->findChild<QLabel*>("brepInspectionDetails");
+    auto* automatic = tab->findChild<QPushButton*>("brepStepAutomatic");
+    auto* list = tab->findChild<QListWidget*>("brepStepBoundaryList");
+    auto* rollback = tab->findChild<QPushButton*>("brepStepRollback");
+    waitForBrepStep(details, [&] { return index->value() >= 3; }, 120000);
+    automatic->setChecked(false);
+    waitForBrepStep(details, [&] { return details->text().startsWith(QStringLiteral("开放壳")); }, 120000);
+    const auto step = index->value();
+    const auto duration = elapsed.elapsed();
+    rollback->click();
+    waitForBrepStep(details, [&] {
+        return index->value() == step - 1 && details->text().startsWith(QStringLiteral("开放壳"));
+    }, 120000);
+    std::cout << "candidates=" << list->count() << " enabled=" << index->maximum() << " reached=" << step
+        << " rollback=" << index->value() << " elapsed_ms=" << duration << std::endl;
+    return 0;
+}
+
 enum class ContourWorkflow { Full, PhotoEvidence, BrepMeters, BrepMillimeters };
 
 void verifyContourWorkflow(MainWindow& window, VTKViewer* viewer,
@@ -486,15 +747,30 @@ void verifyContourWorkflow(MainWindow& window, VTKViewer* viewer,
     require(boundaryInspectionRenderer(viewer)->GetActors()->GetNumberOfItems() == 5 && fitStatus->text().contains("P95"),
             "fit overlays the original boundary and publishes diagnostics");
     if (brepOnly) {
-        require(confirm->isEnabled(), "validated preview can be confirmed for B-Rep");
+        require(confirm->isEnabled(), "validated preview can be confirmed for step inspection");
+        auto* openSteps = window.findChild<QAction*>("brepStepInspectionAction");
+        require(openSteps, "the step inspection command is available");
+        openSteps->trigger();
+        auto* emptyStepTab = window.findChild<QWidget*>("brepStepInspectionTab");
+        require(emptyStepTab, "the step inspection tab opens before any contour is confirmed");
+        auto* autoDetail = emptyStepTab->findChild<QLabel*>("brepInspectionDetails");
+        auto* autoList = emptyStepTab->findChild<QListWidget*>("brepStepBoundaryList");
+        require(autoDetail && autoList, "automatic contour preparation reports geometry and source");
+        waitForBrepStep(autoDetail, [&] { return autoList->count() != 0; });
+        require(autoList->item(0)->text().contains(QStringLiteral("自动工程轮廓")) &&
+            autoList->item(0)->checkState() == Qt::Checked, "the fitted plate with a hole can be inserted automatically");
         confirm->click();
-        require(confirm->isChecked(), "confirmed preview is selected for reconstruction");
+        require(confirm->isChecked(), "confirmed preview is selected for step inspection");
         confirm->click();
         require(!confirm->isChecked(), "confirmation can be removed");
         confirm->click();
         auto* workspace = window.findChild<PointCloudWorkspaceController*>();
+        inspectConfirmedContourSteps(window, true);
+        auto* step = window.findChild<QSpinBox*>("brepStepIndex");
+        confirm->click();
+        require(!step->isEnabled(), "changing confirmed contours invalidates the inspection snapshot");
         auto* reconstruct = window.findChild<QAction*>("reconstructCadAction");
-        require(workspace && reconstruct && reconstruct->isEnabled(), "the normal Studio command can use the confirmed preview");
+        require(workspace && reconstruct && reconstruct->isEnabled(), "the normal Studio command can start without confirmation");
         std::optional<reconstruction::ClosedBrepResult> result;
         QEventLoop loop;
         const auto connection = QObject::connect(workspace, &PointCloudWorkspaceController::brepInspectionReady,
@@ -507,10 +783,11 @@ void verifyContourWorkflow(MainWindow& window, VTKViewer* viewer,
         if (!result) loop.exec();
         QObject::disconnect(connection);
         require(result && !result->attempts.empty() && result->solid.IsNull(),
-            "confirmed planar sheet reaches the reconstruction worker and reports an open shell");
+            "the automatic planar sheet reaches the reconstruction worker and reports an open shell");
         const auto& attempt = *result->attempts.front();
-        require(attempt.contourSewing && attempt.contourFaceCount == 1 && attempt.cuttingFaces.size() == 1 &&
-                !attempt.openContourEdges.empty(), "the worker receives the explicitly confirmed finite face");
+        require(attempt.contourSewing && attempt.contourFaceCount == 0 && attempt.automaticPlanarFaceCount == 1 &&
+                attempt.cuttingFaces.size() == 1 && !attempt.openContourEdges.empty(),
+            "the worker automatically fits and checks one finite face");
         Bnd_Box bounds;
         BRepBndLib::AddOptimal(attempt.cuttingFaces.front(), bounds, false, false);
         double x0, y0, z0, x1, y1, z1;
@@ -770,6 +1047,7 @@ int previewBoundaries(const QString& path, const QString& annotations, const QSt
 
 int compareContourClosure(const QString& path, const QString& annotations, int regionId, const QString& output)
 {
+    QJsonObject stepInspection;
     const auto trial = [&](bool confirmed) {
         MainWindow window;
         window.setAttribute(Qt::WA_DontShowOnScreen);
@@ -794,6 +1072,7 @@ int compareContourClosure(const QString& path, const QString& annotations, int r
             require(confirm->isEnabled(), qPrintable(status->text()));
             confirm->click();
             require(confirm->isChecked(), "confirm fitted boundary for the comparison trial");
+            stepInspection = inspectConfirmedContourSteps(window, false);
         }
         std::optional<CadReconstructionResult> result;
         QEventLoop loop;
@@ -806,11 +1085,18 @@ int compareContourClosure(const QString& path, const QString& annotations, int r
         return *result;
     };
     const auto baseline = trial(false);
-    const auto guided = trial(true);
-    const auto& attempted = guided.closedBrep->attempts.front();
-    require(attempted->contourSewing && !attempted->cuttingFaces.empty(), "comparison retains the fitted test boundary");
+    const auto previewConfirmed = trial(true);
+    require(!baseline.closedBrep->attempts.empty() && !previewConfirmed.closedBrep->attempts.empty(),
+        "the comparison has reconstruction attempts");
+    const auto& attempted = previewConfirmed.closedBrep->attempts.front();
+    const auto& original = baseline.closedBrep->attempts.front();
+    const auto contourCount = attempted->automaticPlanarFaceCount;
+    require(attempted->contourSewing && contourCount > 0 && original->automaticPlanarFaceCount == contourCount &&
+        attempted->contourFaceCount == 0 && original->contourFaceCount == 0 &&
+        original->sewnContourEdgeCount == attempted->sewnContourEdgeCount,
+        "the same automatic contours are used with or without confirmation in the preview");
     std::size_t inputWires = 0;
-    for (std::size_t i = 0; i < attempted->contourFaceCount; ++i) {
+    for (std::size_t i = 0; i < contourCount; ++i) {
         for (TopExp_Explorer loops(attempted->cuttingFaces.at(i), TopAbs_WIRE); loops.More(); loops.Next()) ++inputWires;
     }
     const auto maximumBoundaryDeviation = [&](const TopoDS_Solid& solid) -> QJsonValue {
@@ -822,7 +1108,7 @@ int compareContourClosure(const QString& path, const QString& annotations, int r
         BRepExtrema_DistShapeShape distance;
         distance.LoadS2(edges);
         double maximum = 0;
-        for (std::size_t i = 0; i < attempted->contourFaceCount; ++i) {
+        for (std::size_t i = 0; i < contourCount; ++i) {
             for (TopExp_Explorer it(attempted->cuttingFaces.at(i), TopAbs_EDGE); it.More(); it.Next()) {
                 const BRepAdaptor_Curve edge(TopoDS::Edge(it.Current()));
                 for (int j = 0; j <= 16; ++j) {
@@ -843,11 +1129,12 @@ int compareContourClosure(const QString& path, const QString& annotations, int r
     QFile file(output);
     require(file.open(QIODevice::WriteOnly), "write contour comparison report");
     const auto json = QJsonDocument(QJsonObject{{"cloud", path}, {"annotations", annotations}, {"patch_id", regionId},
-        {"contour_source", "fitted preview of the annotated scan patch"},
-        {"input_points", qint64(guided.preprocessing.inputPointCount)},
-        {"contour_outer_ring_count", qint64(attempted->contourFaceCount)},
-        {"contour_inner_ring_count", qint64(inputWires - attempted->contourFaceCount)},
-        {"baseline", report(baseline)}, {"confirmed_contour", report(guided)}}).toJson();
+        {"contour_source", "automatic engineering contours"},
+        {"input_points", qint64(previewConfirmed.preprocessing.inputPointCount)},
+        {"contour_outer_ring_count", qint64(contourCount)},
+        {"contour_inner_ring_count", qint64(inputWires - contourCount)},
+        {"baseline", report(baseline)}, {"confirmed_contour", report(previewConfirmed)},
+        {"step_inspection", stepInspection}}).toJson();
     require(file.write(json) == json.size(), "save contour comparison report");
     return 0;
 }
@@ -865,6 +1152,8 @@ int main(int argc, char** argv)
             return previewCloud(QString::fromLocal8Bit(argv[2]),QString::fromLocal8Bit(argv[3]));
         if(argc==5 && QString::fromLocal8Bit(argv[1])=="--boundary-preview")
             return previewBoundaries(QString::fromLocal8Bit(argv[2]),QString::fromLocal8Bit(argv[3]),QString::fromLocal8Bit(argv[4]));
+        if (argc == 4 && QString::fromLocal8Bit(argv[1]) == "--probe-automatic-brep-steps")
+            return probeAutomaticBrepSteps(QString::fromLocal8Bit(argv[2]), QString::fromLocal8Bit(argv[3]));
         if (argc == 6 && QString::fromLocal8Bit(argv[1]) == "--compare-contour-brep")
             return compareContourClosure(QString::fromLocal8Bit(argv[2]), QString::fromLocal8Bit(argv[3]),
                 QString::fromLocal8Bit(argv[4]).toInt(), QString::fromLocal8Bit(argv[5]));
@@ -888,6 +1177,12 @@ int main(int argc, char** argv)
                 application.processEvents();
                 verifyContourWorkflow(window, window.findChild<VTKViewer*>(), temp, workflow);
             }
+            MainWindow window;
+            window.setAttribute(Qt::WA_DontShowOnScreen);
+            window.show();
+            application.processEvents();
+            verifyAutomaticBrepSteps(window, temp);
+            verifyBrepEdgeFusionView();
             return 0;
         }
         QFile ply(temp.filePath("cloud.ply"));

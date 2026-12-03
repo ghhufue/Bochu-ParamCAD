@@ -1,4 +1,5 @@
 #include "reconstruction/brep_closure/ClosedBrepReconstructor.h"
+#include "reconstruction/brep_closure/BrepStepInspection.h"
 
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
@@ -415,9 +416,218 @@ void verifyConfirmedContours() {
         "A single confirmed opening retains free-edge evidence without inventing a hole depth");
 }
 
+void verifyBrepStepEdgeFusion() {
+    const auto horizontal = planarSketch(modeling::Plane3d{{0, 0, 0}}, {{0, .06}, {10, .06}, {10, 5}, {0, 5}});
+    const auto vertical = planarSketch(modeling::Plane3d{{0, 0, 0}, {0, -1, 0}, {1, 0, 0}},
+        {{0, .06}, {10, .06}, {10, 5}, {0, 5}});
+    const auto bottom = prepareBrepStepBoundary(1, {{horizontal}, {}});
+    const auto wall = prepareBrepStepBoundary(2, {{vertical}, {}});
+    const std::array<double, 6> bounds{0, 10, -5, 5, -5, 5};
+    const auto fusedEdge = [](const BrepStepResult& result) {
+        return std::find_if(result.edges.begin(), result.edges.end(), [](const auto& edge) {
+            return edge.kind == BrepStepEdge::Kind::Fused;
+        });
+    };
+    BrepStepIntersectionCache cache;
+    const auto inspect = [&](bool enabled) {
+        return inspectBrepStep({&bottom, &wall}, bounds, .08, BrepStepMode::Confirmed, {}, &cache, enabled);
+    };
+    const auto open = inspect(false);
+    const auto joined = inspect(true);
+    require(open.partition.cells.size() == 1 && fusedEdge(open) == open.edges.end(),
+        "Separated near-neighbor edges leave the envelope unsplit before fusion");
+    require(joined.partition.error.empty() && joined.partition.cells.size() == 2 &&
+        joined.openShells == 1 && joined.contourFaces.size() == 2, "The fused finite faces actually split the envelope");
+    const auto edge = fusedEdge(joined);
+    require(edge != joined.edges.end() && edge->sources == std::vector<PatchId>{1, 2} &&
+        std::abs(edge->lengthMm - 10.) < 1e-6 && edge->maxAdjustmentMm &&
+        std::abs(*edge->maxAdjustmentMm - .06) < 1e-6, "The gold edge identifies both source faces and the movement");
+    require(!joined.contourFaces.front().shape.IsSame(bottom.faces.front()),
+        "Inspection renders the rebuilt face at the shared seam");
+    const auto rolledBack = inspect(false);
+    require(rolledBack.partition.cells.size() == 1 && fusedEdge(rolledBack) == rolledBack.edges.end() &&
+        rolledBack.contourFaces.front().shape.IsSame(bottom.faces.front()),
+        "Switching off fusion restores the input shapes and their original partition");
+
+    auto perforated = horizontal;
+    perforated.entities.push_back({5, modeling::Circle2D{5, 2.5, .7}});
+    const auto opening = prepareBrepStepBoundary(1, {{perforated}, {}});
+    const auto withOpening = inspectBrepStep({&opening, &wall}, bounds, .08, BrepStepMode::Confirmed);
+    require(fusedEdge(withOpening) != withOpening.edges.end() && withOpening.partition.cells.size() == 1,
+        "An inner opening remains open when an outer edge fuses");
+    std::size_t wires = 0;
+    for (TopExp_Explorer wire(withOpening.contourFaces.front().shape, TopAbs_WIRE); wire.More(); wire.Next()) ++wires;
+    require(wires == 2, "The rebuilt contour preserves the exact hole wire");
+
+    const auto distant = prepareBrepStepBoundary(2, {{planarSketch(
+        modeling::Plane3d{{0, 0, 0}, {0, -1, 0}, {1, 0, 0}},
+        {{0, .2}, {10, .2}, {10, 5}, {0, 5}})}, {}});
+    const auto withoutJoin = inspectBrepStep({&bottom, &distant}, bounds, .08, BrepStepMode::Confirmed);
+    require(fusedEdge(withoutJoin) == withoutJoin.edges.end() && withoutJoin.partition.cells.size() == 1,
+        "Edges beyond the join tolerance are not pulled together");
+
+    auto rounded = horizontal;
+    rounded.entities = {{1, modeling::Line2D{0, 0, 10, 0}},
+        {2, modeling::Arc2D{{10, 0}, {5, 5}, {0, 0}}}};
+    const auto withArc = prepareBrepStepBoundary(1, {{rounded}, {}});
+    const auto roundedJoin = inspectBrepStep({&withArc, &wall}, bounds, .08, BrepStepMode::Confirmed);
+    require(fusedEdge(roundedJoin) != roundedJoin.edges.end(), "A straight edge can join a line next to a fixed arc");
+    bool retainedArc = false;
+    for (TopExp_Explorer curves(roundedJoin.contourFaces.front().shape, TopAbs_EDGE); curves.More(); curves.Next())
+        retainedArc |= BRepAdaptor_Curve(TopoDS::Edge(curves.Current())).GetType() == GeomAbs_Circle;
+    require(retainedArc, "Joining along the straight edge preserves the analytic arc");
+}
+
+void verifyBrepSteps() {
+    BrepClosureOptions options;
+    contourPrism({{0, 0}, {20, 0}, {20, 12}, {16, 12}, {16, 16}, {0, 16}}, 8, options);
+    std::vector<BrepStepBoundary> prepared;
+    for (const auto& boundary : options.planarBoundaries)
+        prepared.push_back(prepareBrepStepBoundary(prepared.size() + 1, boundary));
+    const std::array<double, 6> envelope{-3, 23, -3, 19, -3, 11};
+    std::vector<const BrepStepBoundary*> inputs;
+    BrepStepIntersectionCache intersections;
+    const auto inspect = [&] {
+        return inspectBrepStep(inputs, envelope, .08, BrepStepMode::Confirmed, {}, &intersections);
+    };
+    const auto hasEdge = [](const BrepStepResult& result, BrepStepEdge::Kind kind, std::size_t owners) {
+        return std::any_of(result.edges.begin(), result.edges.end(), [&](const auto& edge) {
+            return edge.kind == kind && edge.sources.size() == owners && edge.lengthMm > 0;
+        });
+    };
+    const auto empty = inspect();
+    require(empty.partition.cells.size() == 1 && empty.edges.empty(), "Step zero displays only the envelope");
+    inputs.push_back(&prepared[1]);
+    const auto top = inspect();
+    require(top.partition.error.empty() && top.partition.cells.size() == 1 &&
+        top.openShells == 1 && hasEdge(top, BrepStepEdge::Kind::Free, 1),
+        "A finite lone contour retains its free edges without splitting space");
+    require(std::any_of(top.splitFaces.begin(), top.splitFaces.end(), [](const auto& face) {
+        return face.cells.size() < 2 && face.sources == std::vector<PatchId>{2} && face.areaMm2 > 0;
+    }), "A face that did not split space retains its geometry and origin");
+    const auto expanded = inspectBrepStep(inputs, envelope, .08, BrepStepMode::ExpandedPlanes);
+    require(expanded.openShells == top.openShells && expanded.edges.size() == top.edges.size() &&
+        expanded.splitFaces.size() == 1 && expanded.splitFaces.front().areaMm2 > top.splitFaces.front().areaMm2,
+        "The expansion comparison changes the cutting area while preserving the contour edge view");
+    inputs.push_back(&prepared.front());
+    const auto proposed = inspectBrepStep(inputs, envelope, .08, BrepStepMode::InferredSideWalls);
+    require(inspect().openShells == 2 && proposed.closedShells == 1 &&
+        proposed.partition.inferredSideFaceCount == 6 && proposed.partition.cells.size() == 2,
+        "Inferred walls are available as an explicit comparison of two open caps");
+    inputs.pop_back();
+    for (std::size_t i = 2; i < prepared.size(); ++i) inputs.push_back(&prepared[i]);
+    const auto open = inspect();
+    require(open.closedShells == 0 && open.openShells == 1 && open.partition.cells.size() == 1 &&
+        hasEdge(open, BrepStepEdge::Kind::Shared, 2) && hasEdge(open, BrepStepEdge::Kind::Free, 1),
+        "With the bottom missing, joined side walls and the open boundary coexist");
+    inputs.push_back(&prepared.front());
+    const auto closed = inspect();
+    require(closed.partition.error.empty() && closed.closedShells == 1 && closed.openShells == 0 &&
+        closed.partition.cells.size() == 2 && hasEdge(closed, BrepStepEdge::Kind::Shared, 2) &&
+        !hasEdge(closed, BrepStepEdge::Kind::Free, 1),
+        "Adding the missing bottom closes a shell and splits the envelope in two");
+    require(std::any_of(closed.splitFaces.begin(), closed.splitFaces.end(), [](const auto& face) {
+        return face.cells.size() == 2 && face.sources == std::vector<PatchId>{1};
+    }), "The added shared face traces back to the bottom");
+    inputs.pop_back();
+    const auto intersectionCount = intersections.size();
+    const auto replayed = inspect();
+    require(replayed.partition.cells.size() == 1 && replayed.edges.size() == open.edges.size() &&
+        intersectionCount > 0 && intersections.size() == intersectionCount,
+        "Stepping back replays the same open partition and reuses finite intersections");
+}
+
+void verifyLocalContourExtensions() {
+    const auto horizontal = [](double start) {
+        return planarSketch(modeling::Plane3d{{0, 0, 0}}, {{0, start}, {10, start}, {10, 5}, {0, 5}});
+    };
+    const auto vertical = [](double start) {
+        return planarSketch(modeling::Plane3d{{0, 0, 0}, {0, -1, 0}, {1, 0, 0}},
+            {{0, start}, {10, start}, {10, 5}, {0, 5}});
+    };
+    const auto support = [](bool upright, double start, double spacing = .5, double end = 10.) {
+        auto samples = std::make_shared<std::vector<PointSample>>();
+        for (double x = 0; x <= end + 1e-8; x += spacing) for (double v = start; v <= 5; v += spacing) {
+            const Vec3 p = upright ? Vec3{x, 0, v} : Vec3{x, v, 0};
+            samples->push_back({samples->size() + 1, p});
+        }
+        return samples;
+    };
+    const std::array<double, 6> bounds{0, 10, -5, 5, -5, 5};
+    const auto inspect = [&](const BrepStepBoundary& a, const BrepStepBoundary& b, BrepStepMode mode) {
+        return inspectBrepStep({&a, &b}, bounds, .08, mode);
+    };
+    const auto cuttingLength = [](const BrepStepResult& result) {
+        double length = 0;
+        for (const auto& edge : result.edges)
+            if (edge.kind == BrepStepEdge::Kind::CuttingIntersection && edge.sources == std::vector<PatchId>{1, 2})
+                length += edge.lengthMm;
+        return length;
+    };
+    auto plate = prepareBrepStepBoundary(1, {{horizontal(.35)}, {}});
+    plate.support = support(false, .35);
+    auto wall = prepareBrepStepBoundary(2, {{vertical(.35)}, {}});
+    wall.support = support(true, .35);
+    const auto baseline = inspect(plate, wall, BrepStepMode::Confirmed);
+    const auto joined = inspect(plate, wall, BrepStepMode::LocallyExtendedContours);
+    require(baseline.partition.cells.size() == 1 && joined.partition.error.empty() &&
+        joined.partition.cells.size() == 2 && joined.partition.localContacts.size() == 1 &&
+        joined.partition.localContacts.front().kind == BrepLocalContact::Kind::EdgeToEdge &&
+        std::any_of(joined.splitFaces.begin(), joined.splitFaces.end(), [](const auto& face) {
+            return face.localContourExtension && face.cells.size() == 2;
+        }) && cuttingLength(baseline) == 0 && std::abs(cuttingLength(joined) - 10.) < 1e-6,
+        "An observed corner beyond sewing tolerance is split by local extensions without modifying the original outlines");
+    const auto rectangular = inspect(plate, wall, BrepStepMode::ExpandedPlanes);
+    require(rectangular.partition.localContacts.empty() && cuttingLength(rectangular) >= 10. - 1e-6,
+        "The rectangular cutters reveal an intersection absent from the original contours");
+
+    auto separated = prepareBrepStepBoundary(2, {{vertical(.85)}, {}});
+    separated.support = support(true, .85);
+    const auto gap = inspect(plate, separated, BrepStepMode::LocallyExtendedContours);
+    require(gap.partition.localContacts.empty() && gap.partition.unsupportedLocalContacts > 0 &&
+        gap.partition.cells.size() == 1 && cuttingLength(gap) == 0,
+        "A visible gap beyond the local sampling reach stays open without a cutting intersection");
+
+    auto denseWall = wall;
+    denseWall.support = support(true, .35, .2);
+    auto densePlate = plate;
+    densePlate.support = support(false, .35, .2);
+    const auto denseGap = inspect(densePlate, denseWall, BrepStepMode::LocallyExtendedContours);
+    require(denseGap.partition.localContacts.empty() && denseGap.partition.cells.size() == 1,
+        "The same gap stays open when the observations are more densely sampled");
+
+    auto partialWall = wall;
+    partialWall.support = support(true, .35, .5, 4.);
+    const auto partial = inspect(plate, partialWall, BrepStepMode::LocallyExtendedContours);
+    require(partial.partition.localContacts.size() == 1 && partial.partition.cells.size() == 1 &&
+        partial.partition.localContacts.front().segmentMm[1].x < 5 && cuttingLength(partial) > 0 && cuttingLength(partial) < 5,
+        "A partial contact is visible even when it cannot form two Cells");
+
+    auto base = prepareBrepStepBoundary(1, {{horizontal(-5)}, {}});
+    base.support = support(false, -5);
+    const auto tee = inspect(base, wall, BrepStepMode::LocallyExtendedContours);
+    require(tee.partition.cells.size() == 3 && tee.partition.localContacts.size() == 1 &&
+        tee.partition.localContacts.front().kind == BrepLocalContact::Kind::EdgeToFace &&
+        tee.partition.localContacts.front().patches == std::array<PatchId, 2>{2, 1} &&
+        tee.partition.localContacts.front().extensionMm[1] == 0 && std::abs(cuttingLength(tee) - 10.) < 1e-6,
+        "A wall edge can terminate inside a base face without extending the base");
+
+    auto perforated = horizontal(-5);
+    perforated.entities.push_back({5, modeling::Circle2D{5, 0, 1}});
+    auto holed = prepareBrepStepBoundary(1, {{perforated}, {}});
+    holed.support = base.support;
+    const auto withHole = inspect(holed, wall, BrepStepMode::LocallyExtendedContours);
+    require(withHole.partition.cells.size() == 1 && withHole.partition.localContacts.size() == 2 &&
+        std::none_of(withHole.partition.localContacts.begin(), withHole.partition.localContacts.end(), [](const auto& contact) {
+            const auto [a, b] = contact.segmentMm;
+            return std::min(a.x, b.x) < 5 && std::max(a.x, b.x) > 5;
+        }), "Exact clipping of contact intervals preserves the hole in the target face");
+}
+
 void verifyObservedContourCutters() {
     BrepClosureOptions unusedConfirmed, options;
     options.collectInspection = true;
+    options.automaticPlanarSewing = false;
     // Give the original rectangular cutters room to enclose an extra corner cell.
     options.planeMarginFraction = .35;
     auto baselineOptions = options;
@@ -501,6 +711,7 @@ void regularizeMoreThanTwelveSurfaces() {
 void verifyInspection() {
     BrepClosureOptions options;
     options.collectInspection = true;
+    options.automaticPlanarSewing = false;
     const auto result = run(block(-1), options);
     require(result.inspection != nullptr, "Requested inspection snapshot is present");
     const auto& attempt = *result.attempts.at(result.preferredAttempt - 1);
@@ -572,6 +783,50 @@ void verifyInspection() {
         }), "Failed closure retains the evidence and geometry for every attempt");
 }
 
+void verifyAutomaticContourSewing() {
+    BrepClosureOptions options;
+    options.collectInspection = true;
+    auto near = block(-1);
+    for (const auto id : near.analysis.patches.front().supportPointIds) {
+        auto& point = near.samples.at(id - 1).position;
+        point.z = .05 + point.z * (8. - .05) / 8.;
+    }
+    const auto closed = run(std::move(near), options);
+    require(closed.preferredAttempt == 1, "Automatic sewing closes the block before partitioning");
+    const auto& sewn = *closed.attempts.front();
+    require(sewn.contourSewing && sewn.contourFaceCount == 0 && sewn.automaticPlanarFaceCount == 6 &&
+        sewn.sewnContourEdgeCount == 12 && sewn.fusedContourEdges.size() == 1 && sewn.openContourEdges.empty(),
+        "The automatic engineering contours close the shell and record the fused near edge");
+    compareVolume(closed, 2560, 1e-6);
+
+    auto sampled = block(-1);
+    for (const auto id : sampled.analysis.patches.front().supportPointIds) {
+        auto& point = sampled.samples.at(id - 1).position;
+        point.z = .19 + point.z * (8. - .19) / 8.;
+    }
+    const auto locallyClosed = run(std::move(sampled), options);
+    const auto& extended = *locallyClosed.attempts.at(locallyClosed.preferredAttempt - 1);
+    require(locallyClosed.preferredAttempt == 3 && !extended.localContacts.empty() && !extended.cuttingIntersectionEdges.empty() &&
+        std::any_of(extended.cuttingFaceEvidence.begin(), extended.cuttingFaceEvidence.end(), [](const auto& face) {
+            return face.localContourExtension && face.sharedFaceCount > 0;
+        }), "The normal reconstruction accepts a supported local extension before broad fallback cutters");
+    compareVolume(locallyClosed, 2560, 1e-6);
+
+    auto gap = block(-1);
+    for (const auto id : gap.analysis.patches.front().supportPointIds) {
+        auto& point = gap.samples.at(id - 1).position;
+        point.z = 1. + point.z * 7. / 8.;
+    }
+    const auto recovered = run(std::move(gap), options);
+    const auto& open = *recovered.attempts.front();
+    const auto& partition = *recovered.attempts.at(1);
+    require(open.contourSewing && !open.openContourEdges.empty() && open.sewnContourEdgeCount > 0 &&
+        !partition.contourSewing && partition.automaticPlanarFaceCount == 6 &&
+        partition.sewnContourEdgeCount == open.sewnContourEdgeCount && partition.cuttingFaces.size() == 6,
+        "An opening retains the partial seams and sends the finite faces into Cell partitioning");
+    compareVolume(recovered, 2560, 1e-6);
+}
+
 void verifyCoverage(const ClosedBrepResult& complete) {
     const auto partial = run(block(-1, true, false, false, true));
     const PointStore source(block(-1).samples);
@@ -593,6 +848,8 @@ void verifyCoverage(const ClosedBrepResult& complete) {
 }
 
 void verifyThinCells() {
+    BrepClosureOptions options;
+    options.automaticPlanarSewing = false;
     auto duplicate = block(-1);
     auto misplaced = std::get<PlaneEvidence>(duplicate.analysis.surfaces.at(4));
     misplaced.plane.offset = -.06;
@@ -603,7 +860,7 @@ void verifyThinCells() {
         misplaced.supportPointIds[i] = newId.front();
     }
     duplicate.patch(misplaced);
-    const auto repaired = run(std::move(duplicate));
+    const auto repaired = run(std::move(duplicate), options);
     const auto& finalAttempt = *repaired.attempts.at(repaired.preferredAttempt - 1);
     require(finalAttempt.repairOfAttempt && finalAttempt.repairedCuttingFaces,
         "Overlapping near-duplicate cutters trigger a locally re-cut attempt");
@@ -626,7 +883,7 @@ void verifyThinCells() {
     auto wall = block(-1);
     for (auto& sample : wall.samples) sample.position.z *= .18 / 8;
     std::get<PlaneEvidence>(wall.analysis.surfaces.at(5)).plane.offset = -.18;
-    const auto protectedWall = run(std::move(wall));
+    const auto protectedWall = run(std::move(wall), options);
     const auto& wallAttempt = *protectedWall.attempts.at(protectedWall.preferredAttempt - 1);
     require(!wallAttempt.repairOfAttempt && wallAttempt.wallLimitPatches && wallAttempt.fuzzyLimitMm <= .018000001,
         "Separately observed parallel faces still limit fuzzy tolerance");
@@ -642,14 +899,18 @@ int main() {
     try {
         regularizeMoreThanTwelveSurfaces();
         verifyInspection();
+        verifyAutomaticContourSewing();
         verifyConfirmedContours();
         verifyPairedContourEdges();
         verifyObservedContourCutters();
+        verifyBrepSteps();
+        verifyLocalContourExtensions();
+        verifyBrepStepEdgeFusion();
         const auto rectangular = run(block(-1, false));
         require(!rectangular.inspection, "Inspection is opt-in");
         require(!rectangular.attempts.empty() && rectangular.attempts.front()->cuttingFaces.empty() &&
-            !rectangular.attempts.front()->cells.empty() && rectangular.attempts.front()->cells.front().solid.IsNull(),
-            "Numeric diagnostics are available without retaining inspection shapes");
+            rectangular.attempts.front()->sewnContourEdgeCount == 12,
+            "Automatic seam counts are available without retaining inspection shapes");
         verifyCoverage(rectangular);
         verifyThinCells();
         compareVolume(rectangular, 2560, 1e-6);
@@ -674,10 +935,11 @@ int main() {
         compareVolume(oblique, 2560 - 2.8 * 2.8 * 8 * pi / std::cos(.23), 1e-5);
         BrepClosureOptions parallel;
         parallel.enableParallelBop = true;
+        const auto serialDrilled = run(block(0));
         for (int i = 0; i < 3; ++i) {
             const auto repeat = run(block(0), parallel);
             compareVolume(repeat, 2560 - 72 * pi, 1e-6);
-            require(repeat.quality.subSolidCount == rectangular.quality.subSolidCount,
+            require(repeat.quality.subSolidCount == serialDrilled.quality.subSolidCount,
                     "Parallel run changed cell partition");
         }
         const auto hybrid = run(block(-1, true, true));

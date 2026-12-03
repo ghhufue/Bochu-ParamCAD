@@ -44,6 +44,9 @@ set(RECONSTRUCTION_SURFACES_SOURCES
 
 set(RECONSTRUCTION_BREP_SOURCES
     src/brep_closure/ClosedBrepReconstructor.cpp
+    src/brep_closure/BrepStepInspection.cpp
+    src/brep_closure/BrepStepEdgeFusion.cpp
+    src/brep_closure/LocalContourExtensions.cpp
     src/brep_closure/CellsPartitioner.cpp
     src/brep_closure/CuttingGeometry.cpp
     src/brep_closure/FreeformFaces.cpp

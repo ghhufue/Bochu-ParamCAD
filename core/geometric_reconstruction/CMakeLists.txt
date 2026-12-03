@@ -70,8 +70,8 @@ target_link_libraries(ReconstructionSurfaces PUBLIC ReconstructionSegmentation R
 add_library(ReconstructionBrepClosure STATIC ${RECONSTRUCTION_BREP_SOURCES})
 add_library(GeometricReconstruction::BrepClosure ALIAS ReconstructionBrepClosure)
 configure_reconstruction_library(ReconstructionBrepClosure)
-target_link_libraries(ReconstructionBrepClosure PUBLIC ReconstructionSurfaces CadModelCore::CadModelCore
-    PRIVATE ContourFitting::ContourFitting CGAL::CGAL Eigen3::Eigen TKBO TKShHealing TKGeomAlgo TKMesh)
+target_link_libraries(ReconstructionBrepClosure PUBLIC ReconstructionSurfaces CadModelCore::CadModelCore ContourFitting::ContourFitting
+    PRIVATE CGAL::CGAL Eigen3::Eigen TKBO TKShHealing TKGeomAlgo TKMesh)
 
 # CAD-backed feature/part recognition and workflow orchestration live above the
 # numerical libraries. Existing clients retain the same aggregate target name.

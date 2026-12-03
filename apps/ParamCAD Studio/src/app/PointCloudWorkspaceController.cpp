@@ -3,6 +3,7 @@
 #include "cli/CommandProtocol.h"
 #include "core/PointCloudDocument.h"
 #include "app/CadReconstructionTask.h"
+#include "app/BrepStepSession.h"
 #include "app/ModelingController.h"
 #include "app/ProjectPaths.h"
 #include "app/ProjectionDebugReport.h"
@@ -49,7 +50,10 @@
 #include <QVBoxLayout>
 #include <map>
 #include <algorithm>
+#include <cmath>
 #include <exception>
+#include <limits>
+#include <unordered_map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -269,6 +273,7 @@ void PointCloudWorkspaceController::connectUi()
         m_inferAfterCad = false;
         m_surfaceAnalysis.reset();
         m_confirmedContours.clear();
+        emit brepStepInputsChanged();
         m_surfaceSupportReport = {};
         m_surfaceSupportReportFingerprint.clear();
         clearProjectionDebugResult();
@@ -329,6 +334,7 @@ void PointCloudWorkspaceController::connectUi()
                 }
             }
             m_confirmedContourRevision = selection.surfaceRevision();
+            emit brepStepInputsChanged();
             if (m_confirmedContours.size() != previousCount) {
                 m_ui.relationsPanel->setContourConfirmed(m_confirmedContours.count(m_contourRegionId) != 0);
                 emit logInfo(workspaceTr("已清除 %1 个面片修改前确认的轮廓。")
@@ -812,6 +818,84 @@ std::optional<reconstruction::LengthUnit> PointCloudWorkspaceController::confirm
     return reconstruction::LengthUnit::Millimeter;
 }
 
+std::shared_ptr<const BrepStepSession> PointCloudWorkspaceController::snapshotBrepStep()
+{
+    auto session = std::make_shared<BrepStepSession>();
+    session->sourceName = QFileInfo(m_document->sourcePath()).fileName();
+    const auto& regions = m_document->selection().regions();
+    const auto fittedPlane = [](const auto& region) {
+        return region.geometry == "plane" && !region.fitStale && !region.parameters.isEmpty();
+    };
+    if (std::none_of(regions.begin(), regions.end(), fittedPlane)) return session;
+    const auto cloudRevision = m_document->revision();
+    const auto surfaceRevision = m_document->selection().surfaceRevision();
+    const auto unit = confirmCloudUnit();
+    if (!unit || m_document->revision() != cloudRevision ||
+        m_document->selection().surfaceRevision() != surfaceRevision) return {};
+
+    const double scale = reconstruction::millimetersPerUnit(*unit).value_or(1.);
+    session->toleranceMm = m_ui.relationsPanel->surfaceTolerance() * scale;
+    session->sourceToMillimeters = scale;
+    const auto& selection = m_document->selection();
+    std::unordered_map<int, std::shared_ptr<std::vector<reconstruction::PointSample>>> supportByRegion;
+    for (const auto& region : selection.regions()) {
+        if (!fittedPlane(region)) continue;
+        const auto verdict = region.supportValidation.value("verdict").toString();
+        const auto support = verdict.isEmpty() ? std::nullopt : std::optional<bool>{verdict == "accepted"};
+        BrepStepInput input{static_cast<reconstruction::PatchId>(region.id), region.name, support,
+            region.confidence, region.residual * scale};
+        const auto confirmed = m_confirmedContours.find(region.id);
+        if (m_confirmedContourRevision == surfaceRevision && confirmed != m_confirmedContours.end()) {
+            input.confirmed = confirmed->second.boundary;
+        } else if (const auto* mesh = m_ui.viewer->pointCloudSurfaceMesh(region.id); mesh && !mesh->triangles.empty()) {
+            input.observed = BrepStepInput::ObservedDomain{region, {mesh->positions, mesh->triangles}};
+        }
+        auto samples = std::make_shared<std::vector<reconstruction::PointSample>>();
+        supportByRegion.emplace(region.id, samples);
+        input.support = std::move(samples);
+        session->inputs.push_back(std::move(input));
+    }
+    if (session->inputs.empty()) return session;
+    for (const auto& relation : selection.relations())
+        if (relation.type == "adjacent" || relation.type == "intersect")
+            session->relatedPatches.push_back({static_cast<reconstruction::PatchId>(relation.first),
+                static_cast<reconstruction::PatchId>(relation.second)});
+
+    auto& inspection = session->inspection;
+    const double inf = std::numeric_limits<double>::infinity();
+    inspection.boundsMm = {inf, -inf, inf, -inf, inf, -inf};
+    const auto& points = m_document->sourceCloud().positions;
+    const auto& deleted = selection.deleted();
+    const auto& memberships = selection.memberships();
+    const auto stride = std::max<std::size_t>(1, (points.size() + 49999) / 50000);
+    std::size_t count = 0;
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        if (i < deleted.size() && deleted[i]) continue;
+        const auto& p = points[i];
+        if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2])) continue;
+        const std::array<double, 3> mm{p[0] * scale, p[1] * scale, p[2] * scale};
+        if (i < memberships.size()) {
+            const auto support = supportByRegion.find(memberships[i]);
+            if (support != supportByRegion.end())
+                support->second->push_back({static_cast<reconstruction::PointId>(i) + 1, {mm[0], mm[1], mm[2]}});
+        }
+        for (int axis = 0; axis < 3; ++axis) {
+            inspection.boundsMm[axis * 2] = std::min(inspection.boundsMm[axis * 2], mm[axis]);
+            inspection.boundsMm[axis * 2 + 1] = std::max(inspection.boundsMm[axis * 2 + 1], mm[axis]);
+        }
+        if (count++ % stride == 0) inspection.observationsMm.push_back({mm[0], mm[1], mm[2]});
+    }
+    if (inspection.observationsMm.empty()) return {};
+    for (int axis = 0; axis < 3; ++axis) {
+        auto& lower = inspection.boundsMm[axis * 2];
+        auto& upper = inspection.boundsMm[axis * 2 + 1];
+        const double margin = std::max({.15 * (upper - lower), 8 * session->toleranceMm, 1e-4});
+        lower -= margin;
+        upper += margin;
+    }
+    return session;
+}
+
 void PointCloudWorkspaceController::runProjectionDebug()
 {
     if (!m_ui.projectionDebugAction->isEnabled()) return;
@@ -1005,14 +1089,8 @@ void PointCloudWorkspaceController::startCadReconstruction(CadPath path)
     m_cadPreviewSolid = false;
     std::optional<reconstruction::BrepClosureOptions> brepOptions;
     if (closedBrep) {
-        auto& closure = brepOptions.emplace();
-        closure.collectInspection = true;
-        if (m_confirmedContourRevision == m_document->selection().surfaceRevision()) {
-            for (const auto& entry : m_confirmedContours)
-                closure.planarBoundaries.push_back(entry.second.boundary);
-        }
+        brepOptions.emplace().collectInspection = true;
     }
-    m_cadUsedConfirmedContours = brepOptions && !brepOptions->planarBoundaries.empty();
     m_cadTask->start(std::move(cloud), *sourceUnit, std::move(hints),
                      m_ui.relationsPanel->surfaceTolerance(), m_surfaceAnalysis,std::move(relations),legacyAssembly,
                      true, {}, true, legacyAssembly, meshCadSurfacePreview, std::move(brepOptions), pointcloud::rootCloudPath(m_document->sourcePath()));
@@ -1331,7 +1409,7 @@ void PointCloudWorkspaceController::onCadReconstructionFinished(const CadReconst
                                           .toJson(QJsonDocument::Compact)));
     }
     std::vector<DetectedPointCloudSurface> surfaces;
-    if (result.outcome == CadReconstructionResult::Outcome::Unsupported && !m_cadUsedConfirmedContours) {
+    if (result.outcome == CadReconstructionResult::Outcome::Unsupported) {
         const double sourceScale = cloudUnit(*m_document) == reconstruction::LengthUnit::Meter ? 1000.0 : 1.0;
         const auto& preview = result.sourceSurfacePreview ? *result.sourceSurfacePreview : result.analysis;
         surfaces = describeAnalysisPatches(preview, m_document->sourceCloud().positions.size(),

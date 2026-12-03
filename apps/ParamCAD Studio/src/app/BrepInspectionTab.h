@@ -7,12 +7,14 @@
 
 class QCheckBox;
 class QComboBox;
+class QHBoxLayout;
 class QLabel;
 class QPlainTextEdit;
 class QSlider;
 class VTKViewer;
 class vtkActor;
 class vtkPlane;
+struct BrepStepSession;
 
 class BrepInspectionTab final : public QWidget
 {
@@ -22,9 +24,14 @@ public:
     ~BrepInspectionTab() override;
     void setResult(const reconstruction::ClosedBrepResult& result, const QString& fileName,
                    const QString& error);
+    void setStepSession(std::shared_ptr<const BrepStepSession> session);
+    bool hasStepSession() const;
+    void invalidateStepSession();
 
 protected:
     void showEvent(QShowEvent* event) override;
+    void hideEvent(QHideEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     QString cellLabel(reconstruction::BrepInspectionCell::Label label) const;
@@ -33,7 +40,17 @@ private:
     void frameResult();
     void updateDisplay();
     void updateClipping();
+    void createStepControls();
+    void scheduleStep();
+    void runStep();
+    void populateStepFeatures();
+    void locateStepFusion();
+    void displayStep();
 
+    struct StepState;
+    std::unique_ptr<StepState> m_step;
+    QHBoxLayout* m_viewportLayout;
+    QHBoxLayout* m_controls;
     VTKViewer* m_viewer;
     QComboBox* m_attempt;
     QComboBox* m_layer;

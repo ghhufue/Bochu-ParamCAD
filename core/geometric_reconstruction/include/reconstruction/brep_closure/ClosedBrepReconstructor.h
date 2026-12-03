@@ -32,6 +32,7 @@ struct BrepClosureOptions {
     std::vector<BrepPlanarBoundary> planarBoundaries;
     bool useObservedContourCutters = true;
     bool collectDepthEvidence = false;
+    bool automaticPlanarSewing = true;
 };
 
 struct BrepThinCellEvidence {
@@ -69,6 +70,7 @@ struct BrepCuttingFace {
     std::size_t sharedFaceCount = 0;
     std::optional<PatchId> mergedPatchId;
     bool trimmedToObservedContour = false;
+    bool localContourExtension = false;
 };
 
 struct BrepSharedFace {
@@ -94,6 +96,14 @@ struct BrepTangentAdjustment {
     std::size_t cuttingFace = 0;
     std::size_t referenceCuttingFace = 0;
     double radiusIncreaseMm = 0;
+};
+
+struct BrepLocalContact {
+    enum class Kind { EdgeToEdge, EdgeToFace };
+    Kind kind;
+    std::array<PatchId, 2> patches;
+    std::array<modeling::Vec3, 2> segmentMm;
+    std::array<double, 2> extensionMm;
 };
 
 struct BrepInspectionAttempt {
@@ -127,9 +137,16 @@ struct BrepInspectionAttempt {
     TopoDS_Shape depthCandidate;
     bool contourSewing = false;
     std::size_t contourFaceCount = 0;
+    std::size_t automaticPlanarFaceCount = 0;
+    std::size_t sewnContourEdgeCount = 0;
     std::size_t inferredSideFaceCount = 0;
     std::size_t inferredEdgeSideFaceCount = 0;
     std::vector<std::vector<modeling::Vec3>> openContourEdges;
+    std::vector<std::vector<modeling::Vec3>> fusedContourEdges;
+    std::vector<std::vector<modeling::Vec3>> cuttingIntersectionEdges;
+    std::vector<BrepLocalContact> localContacts;
+    std::size_t unsupportedLocalContacts = 0;
+    std::size_t ambiguousLocalContacts = 0;
 };
 
 struct BrepInspection {

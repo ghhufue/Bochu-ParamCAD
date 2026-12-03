@@ -282,12 +282,16 @@ QJsonObject closureAttemptReport(const reconstruction::BrepInspectionAttempt& at
     constexpr std::array stages{"cutting_faces", "partitioned", "classified", "merged", "finished", "validated"};
     constexpr std::array labels{"unclassified", "inside", "outside", "exterior_anchor"};
     constexpr std::array kinds{"plane", "cylinder", "cone", "sphere", "torus", "freeform"};
-    QJsonArray warnings, cutters, cells, faces, tangentAdjustments, openContourEdges;
-    for (const auto& edge : attempt.openContourEdges) {
-        QJsonArray samples;
-        for (const auto p : edge) samples.append(QJsonArray{p.x, p.y, p.z});
-        openContourEdges.append(samples);
-    }
+    QJsonArray warnings, cutters, cells, faces, tangentAdjustments, localContacts;
+    const auto contourEdges = [](const auto& edges) {
+        QJsonArray result;
+        for (const auto& edge : edges) {
+            QJsonArray samples;
+            for (const auto p : edge) samples.append(QJsonArray{p.x, p.y, p.z});
+            result.append(samples);
+        }
+        return result;
+    };
     for (const auto& warning : attempt.warnings)
         warnings.append(QJsonObject{{"operation", QString::fromStdString(warning.operation)},
                                     {"message", QString::fromStdString(warning.message).trimmed()}});
@@ -296,7 +300,16 @@ QJsonObject closureAttemptReport(const reconstruction::BrepInspectionAttempt& at
             {"patch_id", optionalNumber(face.patchId)}, {"solid_face_count", qint64(face.solidFaceCount)},
             {"merged_patch_id", optionalNumber(face.mergedPatchId)},
             {"trimmed_to_observed_contour", face.trimmedToObservedContour},
+            {"local_contour_extension", face.localContourExtension},
             {"shared_face_count", qint64(face.sharedFaceCount)}});
+    for (const auto& contact : attempt.localContacts) {
+        QJsonArray segment;
+        for (const auto point : contact.segmentMm) segment.append(QJsonArray{point.x, point.y, point.z});
+        localContacts.append(QJsonObject{
+            {"kind", contact.kind == reconstruction::BrepLocalContact::Kind::EdgeToEdge ? "edge_to_edge" : "edge_to_face"},
+            {"patch_ids", QJsonArray{qint64(contact.patches[0]), qint64(contact.patches[1])}},
+            {"segment_mm", segment}, {"extension_mm", QJsonArray{contact.extensionMm[0], contact.extensionMm[1]}}});
+    }
     qint64 thinCount = 0;
     for (const auto& cell : attempt.cells) {
         QJsonObject row{{"id", qint64(cells.size() + 1)}, {"label", labels[std::size_t(cell.label)]},
@@ -326,8 +339,15 @@ QJsonObject closureAttemptReport(const reconstruction::BrepInspectionAttempt& at
     return {{"number", qint64(attempt.number)}, {"stage", stages[std::size_t(attempt.stage)]},
         {"method", attempt.contourSewing ? "contour_sewing" : "cell_partition"},
         {"confirmed_planar_face_count", qint64(attempt.contourFaceCount)},
+        {"automatic_planar_face_count", qint64(attempt.automaticPlanarFaceCount)},
+        {"sewn_contour_edge_count", qint64(attempt.sewnContourEdgeCount)},
+        {"fused_contour_edges_mm", contourEdges(attempt.fusedContourEdges)},
+        {"local_contour_contacts", localContacts},
+        {"unsupported_local_contacts", qint64(attempt.unsupportedLocalContacts)},
+        {"ambiguous_local_contacts", qint64(attempt.ambiguousLocalContacts)},
         {"inferred_side_face_count", qint64(attempt.inferredSideFaceCount)},
-        {"edge_paired_side_face_count", qint64(attempt.inferredEdgeSideFaceCount)}, {"open_contour_edges_mm", openContourEdges},
+        {"edge_paired_side_face_count", qint64(attempt.inferredEdgeSideFaceCount)},
+        {"open_contour_edges_mm", contourEdges(attempt.openContourEdges)},
         {"fuzzy_tolerance_mm", attempt.fuzzyToleranceMm}, {"error", QString::fromStdString(attempt.error)},
         {"fuzzy_limit_mm", attempt.fuzzyLimitMm}, {"wall_limit_patch_ids", optionalPair(attempt.wallLimitPatches)},
         {"thin_cell_count", thinCount}, {"repair_of_attempt", optionalNumber(attempt.repairOfAttempt)},

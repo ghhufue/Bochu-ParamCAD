@@ -6,37 +6,13 @@
 #include "ui/panels/PointCloudRelationsPanel.h"
 #include "ui/viewport/VTKViewer.h"
 
-#include <contour_fitting/ContourParameterization.h>
+#include <reconstruction/brep_closure/BrepStepInspection.h>
 #include <modeling/SketchValidation.h>
 
 #include <QThread>
 #include <exception>
 
 namespace {
-using contour_fitting::FittedRing;
-
-void appendRing(modeling::SketchFeatureParams& sketch, const FittedRing& ring)
-{
-    const auto append = [&](modeling::SketchGeometry geometry) {
-        const auto id = static_cast<modeling::SketchEntityId>(sketch.entities.size()+1);
-        sketch.entities.push_back({id, std::move(geometry)});
-    };
-    if (ring.circle) {
-        const auto& [center, radius] = *ring.circle;
-        append(modeling::Circle2D{center.x, center.y, radius});
-        return;
-    }
-    for (std::size_t i = 0; i < ring.polyline.size(); ++i) {
-        const auto a = ring.polyline[i], b = ring.polyline[(i+1)%ring.polyline.size()];
-        if (!ring.arcs.empty() && ring.arcs[i]) {
-            const auto middle = ring.arcs[i]->pointAt(.5);
-            append(modeling::Arc2D{{a.x,a.y}, {middle.x,middle.y}, {b.x,b.y}});
-        } else {
-            append(modeling::Line2D{a.x, a.y, b.x, b.y});
-        }
-    }
-}
-
 QString contourFailure(contour_fitting::FitFailure failure)
 {
     using contour_fitting::FitFailure;
@@ -56,11 +32,42 @@ QString contourFailure(contour_fitting::FitFailure failure)
 }
 } // namespace
 
-struct PointCloudWorkspaceController::ContourPreview {
-    contour_fitting::ParameterizationResult fit;
-    std::vector<modeling::SketchFeatureParams> sketches;
-    QString error;
-};
+PointCloudContourFit fitPointCloudContours(const PointCloudContourInput& input, double scale,
+    const contour_fitting::ParameterizationOptions& options, const std::function<bool()>& cancelled)
+{
+    PointCloudContourFit result;
+    try {
+        auto contours = input.contours;
+        if (scale != 1.) {
+            const auto convert = [scale](auto& ring) {
+                for (auto& point : ring) { point.x *= scale; point.y *= scale; }
+            };
+            for (auto& contour : contours) {
+                convert(contour.outer);
+                for (auto& hole : contour.holes) convert(hole);
+            }
+        }
+        result.fit = contour_fitting::parameterizeContours(contours, options, cancelled);
+        result.error = contourFailure(result.fit.failure);
+        if (!result.error.isEmpty()) return result;
+        auto plane = input.plane;
+        plane.origin.x *= scale;
+        plane.origin.y *= scale;
+        plane.origin.z *= scale;
+        result.sketches = reconstruction::brepContourSketches(plane, result.fit.contours, cancelled);
+        for (const auto& sketch : result.sketches) {
+            if (cancelled()) return result;
+            std::string error;
+            if (!modeling::validateSketch(sketch, error)) {
+                result.error = workspaceTr("草图构面校验失败：%1").arg(QString::fromStdString(error));
+                return result;
+            }
+        }
+    } catch (const std::exception& error) {
+        result.error = QString::fromUtf8(error.what());
+    }
+    return result;
+}
 
 void PointCloudWorkspaceController::inspectCloudBoundary(int regionId)
 {
@@ -115,44 +122,10 @@ void PointCloudWorkspaceController::startContourFit(double tolerance, int maximu
         static_cast<std::size_t>(maximumEdges), recognizeCircles};
     if (engineering) options.engineering = contour_fitting::ParameterizationOptions::Engineering{
         input->spacing*scale, maximumLineTolerance, circleTolerance};
-    auto result = std::make_shared<ContourPreview>();
+    auto result = std::make_shared<PointCloudContourFit>();
     auto* thread = QThread::create([input, scale, options, result] {
         const auto cancelled = [] { return QThread::currentThread()->isInterruptionRequested(); };
-        try {
-            auto contours = input->contours;
-            if (scale != 1.) {
-                const auto convert = [scale](auto& ring) {
-                    for (auto& point : ring) { point.x *= scale; point.y *= scale; }
-                };
-                for (auto& contour : contours) {
-                    convert(contour.outer);
-                    for (auto& hole : contour.holes) convert(hole);
-                }
-            }
-            result->fit = contour_fitting::parameterizeContours(contours, options, cancelled);
-            result->error = contourFailure(result->fit.failure);
-            if (!result->error.isEmpty()) return;
-            auto plane = input->plane;
-            plane.origin.x *= scale;
-            plane.origin.y *= scale;
-            plane.origin.z *= scale;
-            for (const auto& contour : result->fit.contours) {
-                if (cancelled()) return;
-                modeling::SketchFeatureParams sketch;
-                sketch.plane = plane;
-                sketch.keepCoincidentEndpoints = true;
-                appendRing(sketch, contour.outer);
-                for (const auto& hole : contour.holes) appendRing(sketch, hole);
-                std::string error;
-                if (!modeling::validateSketch(sketch, error)) {
-                    result->error = workspaceTr("草图构面校验失败：%1").arg(QString::fromStdString(error));
-                    return;
-                }
-                result->sketches.push_back(std::move(sketch));
-            }
-        } catch (const std::exception& error) {
-            result->error = QString::fromUtf8(error.what());
-        }
+        *result = fitPointCloudContours(*input, scale, options, cancelled);
     });
     m_contourFitThread = thread;
     thread->setParent(this);
@@ -236,5 +209,6 @@ void PointCloudWorkspaceController::confirmContourForBrep(bool confirmed)
         m_confirmedContours.erase(m_contourRegionId);
     }
     m_ui.relationsPanel->setContourConfirmed(confirmed);
+    emit brepStepInputsChanged();
     emit statusMessage(workspaceTr("已确认 %1 个面片的重建轮廓。").arg(m_confirmedContours.size()), 5000);
 }

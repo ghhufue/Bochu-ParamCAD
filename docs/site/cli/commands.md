@@ -62,15 +62,17 @@ pcad reconstruct cad --offline --in cloud.ply --unit mm --output outputs/cad-par
 pcad reconstruct cad --offline --in cloud.ply --unit mm --output outputs/cad-legacy --legacy-assembly
 ```
 
-默认从点云重建单个闭合无历史 B-Rep。在线可省略 `--in`，以当前文档为输入，并可使用 Studio 会话已确认的平面轮廓。进度和结果显示在 Studio 中。使用 `--parametric` 可生成可编辑特征。界面操作见[闭合 B-Rep 重建与检查](/modules/closed-brep)。
+默认从点云重建单个闭合无历史 B-Rep，自动拟合并缝合平面工程轮廓。在线可省略 `--in`，以当前文档为输入，进度和结果显示在 Studio 中。使用 `--parametric` 可生成可编辑特征。界面操作见[闭合 B-Rep 重建与检查](/modules/closed-brep)。
 
 离线需要 `--in`、一个新的 `--output` 目录和已知的 mm 或 m 单位。`--tolerance-mm N` 显式指定拟合距离容差。`--partition-holes` 让孔壁直接参与空间切分。`--parallel-bop` 显式启用 OCCT 并行布尔，默认使用串行。`--legacy-assembly` 运行原装配路径及其投影配置。
 
 闭合 B-Rep 导出 `model.step`、`model.brep`、`model.pcad` 和 `report.json`。报告包含自由边数、体积、点到边界的 RMS 和 P95，以及各格式的回读验证结果。参数化模式还会导出 `model.features.json`。原装配路径可能另有分离诊断。
 
-`brep_quality.attempts` 记录各次尝试的容差、阶段及 OCCT 告警。`method` 区分 `cell_partition`（空间切分）和 `contour_sewing`（确认轮廓缝合）。前者还记录切分面来源、Cell 连通分量和分类证据，后者记录确认面数、推断侧壁数及 `open_contour_edges_mm` 中的未闭合边坐标。`preferred_attempt` 指向成功或进度最远的一次。每次尝试内的 Cell、切分面和共享面编号从 1 开始。`surface_coverage` 报告最终实体按面和按总面积统计的观测支撑，包括搜索容差、有支撑面积、无支撑面积和未测量面积。未得到最终实体时，该字段为 `null`。
+`brep_quality.attempts` 记录各次尝试的容差、阶段及 OCCT 告警。`method` 区分 `cell_partition`（空间切分）和 `contour_sewing`（轮廓缝合）。空间切分还记录切分面来源、Cell 连通分量和分类证据。自动拼接记录有限面数 `automatic_planar_face_count`、缝合共边数 `sewn_contour_edge_count`，以及 `fused_contour_edges_mm` 和 `open_contour_edges_mm` 中的边坐标。`preferred_attempt` 指向成功或进度最远的一次。每次尝试内的 Cell、切分面和共享面编号从 1 开始。`surface_coverage` 报告最终实体按面和按总面积统计的观测支撑，包括搜索容差、有支撑面积、无支撑面积和未测量面积。未得到最终实体时，该字段为 `null`。
 
 薄 Cell 的诊断在 `attempts[].cells[].thin_cell`。特征厚度按体积和总表面积估计，能找到相对平面时还会报告平面间隔、拟合残差及两侧观测证据。`wall_limit_patch_ids` 标明限制布尔容差的面片。`repair_of_attempt` 指向原尝试，`repaired_cutting_face_ids` 或 `tangent_adjustments` 记录局部重切调整的来源切分面。
+
+`attempts[].local_contour_contacts` 记录参与局部切分的接合类型、面片编号、交线段以及两侧外推距离。`cutting_faces[].local_contour_extension` 标记新增的切分面，`shared_face_count` 显示它形成多少双侧 Cell 共享面。未通过点云支撑或配对检查的候选分别计入 `unsupported_local_contacts`、`ambiguous_local_contacts`。
 
 Studio 和原生 pcad 共享本地应用缓存。报告的 `cache` 对象列出本次查询阶段及其命中、未命中或绕过情况。缓存键绑定实际观测和生效设置，包含阶段实现与数据格式版本。实体推断的识别缓存版本还纳入实体推断源码与产品版本。legacy 装配按提取分组、边界准备、闭合和投影保存，单独修改投影参数可以复用前面的结果。开放部件及其诊断也可以复用。
 

@@ -25,8 +25,10 @@
 #include <NCollection_IndexedMap.hxx>
 #include <TopTools_ShapeMapHasher.hxx>
 
+#include <limits>
 #include <set>
 #include <sstream>
+#include <unordered_set>
 
 namespace reconstruction {
 namespace {
@@ -498,7 +500,7 @@ bool reconstructClosedBrep(const PointStore& points, const SurfaceAnalysisResult
             attempt.cuttingFaceEvidence.reserve(cutters.faces.size());
             for (const auto& cutter : cutters.faces) {
                 attempt.cuttingFaceEvidence.push_back({cutter.kind, cutter.patchId, 0, 0, cutter.mergedPatchId,
-                    !cutter.contourShape.IsNull() && cutter.shape.IsSame(cutter.contourShape)});
+                    !cutter.contourShape.IsNull() && cutter.shape.IsSame(cutter.contourShape), cutter.localContourExtension});
                 if (inspection) attempt.cuttingFaces.push_back(cutter.shape);
             }
             if (inspection) attempt.holeTools = cutters.holeTools;
@@ -539,6 +541,146 @@ bool reconstructClosedBrep(const PointStore& points, const SurfaceAnalysisResult
             output.diagnostics.push_back("Attempt " + std::to_string(attempt.number) + ", boolean tolerance " +
                 std::to_string(attempt.fuzzyToleranceMm) + " mm: " + attempt.error);
         };
+        if (!geometry.automaticPlanarFaces.empty()) {
+            CuttingGeometry automatic;
+            automatic.faces = std::move(geometry.automaticPlanarFaces);
+            BrepStepResult seamInspection;
+            TopoDS_Solid sewn;
+            const double sewTolerance = contourTolerance;
+            const auto contourCount = automatic.faces.size();
+            bool prepared = false;
+            try {
+                diagnostics::profileStage("brep.automatic_contour_sewing", [&] {
+                    const auto fusions = fuseStepEdges(automatic, sewTolerance, cancelled);
+                    if (cancelled && cancelled()) return;
+                    PlanarBoundaryFaces assembly;
+                    for (const auto& face : automatic.faces) {
+                        auto copy = face;
+                        copy.shape = TopoDS::Face(BRepBuilderAPI_Copy(face.shape, false, false).Shape());
+                        assembly.faces.push_back(std::move(copy));
+                    }
+                    assembly.confirmedCount = contourCount;
+                    sewn = sewPlanarBoundaryFaces(assembly, sewTolerance, seamInspection.partition,
+                        seamInspection.sewingError, cancelled, &seamInspection, false, true);
+                    markStepEdgeFusions(seamInspection, fusions);
+                    automatic.faces = std::move(assembly.faces);
+                    prepared = true;
+                });
+            } catch (const Standard_Failure& failure) {
+                seamInspection.sewingError = failure.what();
+            }
+            if (cancelled && cancelled()) return false;
+            const auto applySeamEvidence = [&](BrepInspectionAttempt& attempt) {
+                attempt.automaticPlanarFaceCount = contourCount;
+                for (const auto& edge : seamInspection.edges) {
+                    using Kind = BrepStepEdge::Kind;
+                    if (edge.kind == Kind::Shared || edge.kind == Kind::Fused) ++attempt.sewnContourEdgeCount;
+                    if (edge.kind == Kind::Fused) attempt.fusedContourEdges.push_back(edge.pointsMm);
+                    if (edge.kind == Kind::Free) attempt.openContourEdges.push_back(edge.pointsMm);
+                }
+            };
+            std::unordered_set<PatchId> covered;
+            for (auto& face : automatic.faces) {
+                covered.insert(*face.patchId);
+                face.contourShape = face.shape;
+            }
+            auto sewingAttempt = prepareAttempt(automatic, sewTolerance);
+            sewingAttempt->contourSewing = true;
+            applySeamEvidence(*sewingAttempt);
+            const auto coveredPlane = [&](const auto& face) {
+                return face.kind == BrepCuttingFace::Kind::Plane && face.patchId && covered.count(*face.patchId);
+            };
+            const bool allCovered = std::all_of(geometry.faces.begin(), geometry.faces.end(), coveredPlane);
+            sewingAttempt->error = seamInspection.sewingError;
+            if (prepared && !sewn.IsNull() && allCovered) {
+                output.quality = {};
+                output.quality.regularHoleToolCount = geometry.holeTools.size();
+                sewingAttempt->holeToolCount = geometry.holeTools.size();
+                if (inspection) sewingAttempt->holeTools = geometry.holeTools;
+                try {
+                    error.clear();
+                    if (finishSolid(sewn, geometry, sewTolerance, options, error, output.diagnostics, *sewingAttempt)) {
+                        sewingAttempt->stage = BrepInspectionAttempt::Stage::Finished;
+                        if (options.collectDepthEvidence) sewingAttempt->depthCandidate = sewn;
+                        if (checkSolid(sewn, observations, tolerance, options, output.quality, error, cancelled))
+                            return acceptSolid(std::move(sewn), *sewingAttempt);
+                    }
+                    sewingAttempt->error = error;
+                } catch (const Standard_Failure& failure) {
+                    sewingAttempt->error = failure.what();
+                }
+            } else if (sewingAttempt->error.empty()) {
+                sewingAttempt->error = sewn.IsNull()
+                    ? "Automatic planar contours produced " + std::to_string(seamInspection.openShells) + " open shells and " +
+                        std::to_string(seamInspection.closedShells) + " closed shells"
+                    : "The sewn planar shell does not cover all observed cutting surfaces";
+            }
+            noteFailure(*sewingAttempt);
+            if (cancelled && cancelled()) return false;
+            if (prepared) {
+                const auto planarCount = automatic.faces.size();
+                automatic.holeTools = geometry.holeTools;
+                for (const auto& face : geometry.faces)
+                    if (!coveredPlane(face)) automatic.faces.push_back(face);
+                const double fuzzy = std::clamp(base, Precision::Confusion(), fuzzyLimit);
+                auto attempt = prepareAttempt(automatic, fuzzy);
+                applySeamEvidence(*attempt);
+                auto solid = runAttempt(automatic, *attempt);
+                if (!solid.IsNull()) return acceptSolid(std::move(solid), *attempt);
+                noteFailure(*attempt);
+                if (cancelled && cancelled()) return false;
+
+                auto extensions = diagnostics::profileStage("brep.local_contour_extensions", [&] {
+                    CuttingGeometry planar;
+                    planar.faces.assign(automatic.faces.begin(), automatic.faces.begin() + planarCount);
+                    PointIndex originalSamples;
+                    if (&observations != &points) {
+                        originalSamples.reserve(observations.size());
+                        for (const auto& sample : observations.points()) originalSamples.emplace(sample.id, &sample);
+                    }
+                    LocalContourSupport support;
+                    for (const auto& patch : regularized.patches) {
+                        if (cancelled && cancelled()) return LocalContourExtensions{};
+                        if (!covered.count(patch.id)) continue;
+                        auto raw = std::make_shared<std::vector<PointSample>>();
+                        raw->reserve(patch.supportPointIds.size());
+                        for (const auto id : patch.supportPointIds) {
+                            const auto found = originalSamples.find(id);
+                            raw->push_back(found == originalSamples.end() ? *samples.at(id) : *found->second);
+                        }
+                        support.emplace(patch.id, std::move(raw));
+                    }
+                    std::vector<std::array<PatchId, 2>> related;
+                    for (const auto& relation : regularized.relations)
+                        if (relation.kind == SurfaceRelationKind::Adjacent || relation.kind == SurfaceRelationKind::Intersect)
+                            related.push_back({relation.first, relation.second});
+                    const double limit = wall.patches ? .35 * wall.distanceMm : std::numeric_limits<double>::infinity();
+                    return extendLocalContours(planar, support, related, tolerance, fuzzy, limit, cancelled);
+                });
+                if (cancelled && cancelled()) return false;
+                if (!extensions.faces.empty()) {
+                    automatic.faces.insert(automatic.faces.end(), extensions.faces.begin(), extensions.faces.end());
+                    auto trial = prepareAttempt(automatic, fuzzy);
+                    applySeamEvidence(*trial);
+                    trial->localContacts = std::move(extensions.contacts);
+                    trial->unsupportedLocalContacts = extensions.unsupported;
+                    trial->ambiguousLocalContacts = extensions.ambiguous;
+                    solid = runAttempt(automatic, *trial);
+                    if (cancelled && cancelled()) return false;
+                    if (!solid.IsNull()) {
+                        if (std::any_of(trial->cuttingFaceEvidence.begin(), trial->cuttingFaceEvidence.end(), [](const auto& face) {
+                                return face.localContourExtension && face.sharedFaceCount > 0;
+                            })) return acceptSolid(std::move(solid), *trial);
+                        trial->error = "Local contour extensions did not form shared cell faces";
+                    }
+                    noteFailure(*trial);
+                } else {
+                    attempt->unsupportedLocalContacts = extensions.unsupported;
+                    attempt->ambiguousLocalContacts = extensions.ambiguous;
+                }
+            }
+            if (cancelled && cancelled()) return false;
+        }
         for (int mode = 0; mode < 2; ++mode) {
             double lastFuzzy = 0;
             bool triedLocalRepair = false;

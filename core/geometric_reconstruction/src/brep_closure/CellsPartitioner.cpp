@@ -195,45 +195,45 @@ std::vector<boost::default_color_type> classify(std::vector<Cell>& cells, const 
 }
 } // namespace
 
-TopoDS_Solid partitionAndSelect(const PointStore& points, const KdTree& tree, const Bnd_Box& envelope,
-    const CuttingGeometry& geometry, double spacing, double tolerance, double fuzzy,
-    const BrepClosureOptions& options, ClosedBrepResult& result, BrepInspectionAttempt& attempt,
-    std::string& error, const std::function<bool()>& cancelled, const SurfaceAnalysisResult& analysis,
-    const PointIndex& observationIndex) {
+namespace {
+
+bool partitionFailed(Partition& builder, const char* operation, BrepInspectionAttempt& attempt, std::string& error) {
+    recordWarnings(builder, operation, attempt);
+    builder.ClearWarnings();
+    if (!builder.HasErrors()) return false;
+    std::ostringstream messages;
+    builder.DumpErrors(messages);
+    error = std::string("CellsBuilder ") + operation + " failed: " + messages.str();
+    return true;
+}
+
+bool partitionCells(Partition& builder, const Bnd_Box& envelope, const CuttingGeometry& geometry, double fuzzy,
+    const BrepClosureOptions& options, BrepInspectionAttempt& attempt, std::string& error,
+    std::vector<Cell>& cells, std::vector<SharedFace>& faces, std::vector<Vec3>& centers,
+    std::vector<double>& areas, const std::function<bool()>& cancelled, const PointStore* points,
+    const KdTree* tree, double spacing, double tolerance, BrepStepResult* step) {
     using Label = BrepInspectionCell::Label;
     using Stage = BrepInspectionAttempt::Stage;
     const auto [lo, hi] = bounds(envelope);
-    Partition builder;
     builder.AddArgument(BRepPrimAPI_MakeBox(point(lo), point(hi)).Solid());
     for (const auto& face : geometry.faces) builder.AddArgument(face.shape);
     builder.SetFuzzyValue(fuzzy);
     builder.SetNonDestructive(true);
     builder.SetRunParallel(options.enableParallelBop);
-    const auto failed = [&](const char* operation) {
-        recordWarnings(builder, operation, attempt);
-        builder.ClearWarnings();
-        if (!builder.HasErrors()) return false;
-        std::ostringstream messages;
-        builder.DumpErrors(messages);
-        error = std::string("CellsBuilder ") + operation + " failed: " + messages.str();
-        return true;
-    };
-    diagnostics::profileStage("brep.cells_builder", [&] { builder.Perform(); });
-    if ((cancelled && cancelled()) || failed("partition")) return {};
+    const occ::handle<Message_ProgressIndicator> progress = step && cancelled
+        ? new CancellationProgress(cancelled) : nullptr;
+    diagnostics::profileStage("brep.cells_builder", [&] { builder.Perform(Message_ProgressIndicator::Start(progress)); });
+    if ((cancelled && cancelled()) || partitionFailed(builder, "partition", attempt, error)) return false;
     const auto& parts = builder.GetAllParts();
     NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> solids;
     TopExp::MapShapes(parts, TopAbs_SOLID, solids);
-    result.quality.subSolidCount = solids.Extent();
-    result.quality.insideSolidCount = 0;
-    std::vector<Cell> cells;
-    std::vector<Vec3> centers;
-    std::vector<double> areas(solids.Extent(), 0);
+    areas.resize(solids.Extent());
     cells.reserve(solids.Extent());
     centers.reserve(solids.Extent());
     attempt.cells.reserve(solids.Extent());
     const double boundaryTolerance = 2 * fuzzy + Precision::Confusion();
     for (int i = 1; i <= solids.Extent(); ++i) {
-        if (cancelled && cancelled()) return {};
+        if (cancelled && cancelled()) return false;
         const auto solid = TopoDS::Solid(solids(i));
         Bnd_Box box;
         BRepBndLib::AddOptimal(solid, box, false, false);
@@ -258,7 +258,7 @@ TopoDS_Solid partitionAndSelect(const PointStore& points, const KdTree& tree, co
     TopExp::MapShapesAndUniqueAncestors(parts, TopAbs_FACE, TopAbs_SOLID, ancestors);
     std::vector<std::vector<std::size_t>> sources(ancestors.Extent());
     for (std::size_t cutter = 0; cutter < geometry.faces.size(); ++cutter) {
-        if (cancelled && cancelled()) return {};
+        if (cancelled && cancelled()) return false;
         const auto& input = geometry.faces[cutter].shape;
         const auto record = [&](const TopoDS_Shape& shape) {
             const int index = ancestors.FindIndex(shape);
@@ -273,9 +273,10 @@ TopoDS_Solid partitionAndSelect(const PointStore& points, const KdTree& tree, co
             for (const auto& image : *images) record(image);
     }
 
-    std::vector<SharedFace> faces;
+    std::vector<BrepStepFace> inspectionFaces;
+    auto* splitFaces = step ? &step->splitFaces : options.collectInspection ? &inspectionFaces : nullptr;
     for (int i = 1; i <= ancestors.Extent(); ++i) {
-        if (cancelled && cancelled()) return {};
+        if (cancelled && cancelled()) return false;
         const auto& owners = ancestors(i);
         const auto& cutters = sources[i - 1];
         const auto face = TopoDS::Face(ancestors.FindKey(i));
@@ -288,6 +289,23 @@ TopoDS_Solid partitionAndSelect(const PointStore& points, const KdTree& tree, co
             }
             for (const auto id : cutters) ++attempt.cuttingFaceEvidence[id - 1].solidFaceCount;
         }
+        if (splitFaces && !cutters.empty()) {
+            BrepStepFace record;
+            record.shape = face;
+            if (step) {
+                if (owners.IsEmpty()) BRepGProp::SurfaceProperties(face, properties);
+                record.areaMm2 = properties.Mass();
+                for (const auto& owner : owners)
+                    record.cells.push_back(static_cast<std::size_t>(solids.FindIndex(owner)));
+            }
+            for (const auto id : cutters) {
+                const auto source = geometry.faces[id - 1].patchId;
+                if (source && std::find(record.sources.begin(), record.sources.end(), *source) == record.sources.end())
+                    record.sources.push_back(*source);
+                record.localContourExtension |= geometry.faces[id - 1].localContourExtension;
+            }
+            splitFaces->push_back(std::move(record));
+        }
         if (owners.Extent() != 2) {
             attempt.unownedFaceCount += owners.Extent() == 0;
             attempt.singleOwnerFaceCount += owners.Extent() == 1;
@@ -297,7 +315,7 @@ TopoDS_Solid partitionAndSelect(const PointStore& points, const KdTree& tree, co
         const auto first = solids.FindIndex(owners.First()), second = solids.FindIndex(owners.Last());
         if (!first || !second) {
             error = "CellsBuilder returned a shared face with an unknown owner";
-            return {};
+            return false;
         }
         ContourMembership insideContour;
         if (!cutters.empty() && std::all_of(cutters.begin(), cutters.end(), [&](std::size_t id) {
@@ -309,7 +327,9 @@ TopoDS_Solid partitionAndSelect(const PointStore& points, const KdTree& tree, co
                 });
             };
         }
-        const auto samples = sampleFaceSupport(face, points, tree, spacing, tolerance, 24, 160, insideContour);
+        const auto samples = points
+            ? sampleFaceSupport(face, *points, *tree, spacing, tolerance, 24, 160, insideContour)
+            : FaceSamples{};
         const auto pointSupport = samples.count ? std::optional<double>(double(samples.supported) / samples.count) : std::nullopt;
         const auto contourSupport = samples.count && insideContour
             ? std::optional<double>(double(samples.supportedInsideContour) / samples.count) : std::nullopt;
@@ -322,7 +342,63 @@ TopoDS_Solid partitionAndSelect(const PointStore& points, const KdTree& tree, co
         attempt.sharedFaces.push_back({std::size_t(first), std::size_t(second), cutters, properties.Mass(), support,
                                        support.value_or(0) >= observedWallSupport, pointSupport, contourSupport});
     }
+    if (!inspectionFaces.empty()) {
+        std::vector<BrepStepEdge> intersections;
+        appendCuttingIntersections(inspectionFaces, intersections, cancelled);
+        for (auto& edge : intersections) attempt.cuttingIntersectionEdges.push_back(std::move(edge.pointsMm));
+    }
     attempt.cellComponentCount = componentCount(attempt.cells, faces, false);
+    return true;
+}
+
+} // namespace
+
+void inspectPartition(const Bnd_Box& envelope, const CuttingGeometry& geometry, double fuzzy,
+    BrepStepResult& result, const std::function<bool()>& cancelled) {
+    auto& attempt = result.partition;
+    attempt.fuzzyToleranceMm = fuzzy;
+    if (geometry.faces.empty()) {
+        const auto [lo, hi] = bounds(envelope);
+        auto& cell = attempt.cells.emplace_back();
+        cell.solid = BRepPrimAPI_MakeBox(point(lo), point(hi)).Solid();
+        cell.volumeMm3 = (hi.x - lo.x) * (hi.y - lo.y) * (hi.z - lo.z);
+        cell.label = BrepInspectionCell::Label::ExteriorAnchor;
+        attempt.exteriorAnchorCount = 1;
+        attempt.cellComponentCount = 1;
+        attempt.stage = BrepInspectionAttempt::Stage::Partitioned;
+        return;
+    }
+    BrepClosureOptions options;
+    options.collectInspection = true;
+    for (const auto& face : geometry.faces) {
+        attempt.cuttingFaces.push_back(face.shape);
+        attempt.cuttingFaceEvidence.push_back({face.kind, face.patchId, 0, 0, {}, false, face.localContourExtension});
+    }
+    Partition builder;
+    std::vector<Cell> cells;
+    std::vector<SharedFace> faces;
+    std::vector<Vec3> centers;
+    std::vector<double> areas;
+    partitionCells(builder, envelope, geometry, fuzzy, options, attempt, attempt.error,
+        cells, faces, centers, areas, cancelled, nullptr, nullptr, 0, 0, &result);
+}
+
+TopoDS_Solid partitionAndSelect(const PointStore& points, const KdTree& tree, const Bnd_Box& envelope,
+    const CuttingGeometry& geometry, double spacing, double tolerance, double fuzzy,
+    const BrepClosureOptions& options, ClosedBrepResult& result, BrepInspectionAttempt& attempt,
+    std::string& error, const std::function<bool()>& cancelled, const SurfaceAnalysisResult& analysis,
+    const PointIndex& observationIndex) {
+    using Label = BrepInspectionCell::Label;
+    using Stage = BrepInspectionAttempt::Stage;
+    Partition builder;
+    std::vector<Cell> cells;
+    std::vector<SharedFace> faces;
+    std::vector<Vec3> centers;
+    std::vector<double> areas;
+    if (!partitionCells(builder, envelope, geometry, fuzzy, options, attempt, error,
+            cells, faces, centers, areas, cancelled, &points, &tree, spacing, tolerance, nullptr)) return {};
+    result.quality.subSolidCount = cells.size();
+    result.quality.insideSolidCount = 0;
     diagnostics::profileStage("brep.thin_cells", [&] {
         const double threshold = std::max({2 * tolerance, .35 * spacing, 3 * fuzzy});
         assessThinCells(geometry, analysis, observationIndex, centers, areas, threshold, fuzzy, tolerance,
@@ -352,9 +428,9 @@ TopoDS_Solid partitionAndSelect(const PointStore& points, const KdTree& tree, co
         if (cancelled && cancelled()) return {};
         if (attempt.cells[i].label == Label::Inside) builder.select(cells[i].solid);
     }
-    if (failed("selection")) return {};
+    if (partitionFailed(builder, "selection", attempt, error)) return {};
     builder.RemoveInternalBoundaries();
-    if (failed("remove_internal_boundaries")) return {};
+    if (partitionFailed(builder, "remove_internal_boundaries", attempt, error)) return {};
     TopExp_Explorer explorer(builder.Shape(), TopAbs_SOLID);
     if (!explorer.More()) {
         error = "CellsBuilder could not retain the selected cells";
