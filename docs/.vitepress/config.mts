@@ -102,6 +102,15 @@ const sections = [
       { text: 'U 形槽与装配案例', link: '/validation/projection-assembly-cases' },
       { text: '阶段契约与回归测试', link: '/validation/contract-tests' },
       { text: '端到端精度与性能评测', link: '/validation/end-to-end' },
+      {
+        text: '问题案例追踪',
+        collapsed: true,
+        items: [
+          { text: '平面 406 跨空区误成面', link: '/validation/abnormal-surface-406' },
+          { text: '圆锥面 827 跨空白网格', link: '/validation/abnormal-cone-827' },
+          { text: '按面拾取与碎面排查', link: '/validation/surface-fragmentation' },
+        ],
+      },
     ],
   },
   {
@@ -154,6 +163,7 @@ const sections = [
           { text: '结构光实现验证记录（历史记录）', link: '/development/structured-light-validation' },
         ],
       },
+      { text: '多视角照片到可测量 B-rep 研究', link: '/development/multiview-to-brep-research' },
       { text: '路线图与里程碑', link: '/development/roadmap' },
     ],
   },
